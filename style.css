@@ -1,0 +1,282 @@
+:root {
+    --re-red: #b71c1c;
+    --mm-blue: #0277bd;
+    --mc-green: #38761d;
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+}
+
+body {
+    /* FONDO CONFIGURADO: Asegúrate de renombrar fondoDelL4D2.jpg a Left.jpg */
+    background: linear-gradient(rgba(0,0,0,0.1), rgba(0,0,0,0.3)), 
+                url('Left.jpg') no-repeat center center fixed;
+    background-size: cover;
+    background-color: #000; /* Respaldo si no carga la imagen */
+    color: white;
+    font-family: 'Courier New', monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+header { text-align: center; padding: 20px 0; width: 100%; }
+.main-title { font-size: 3.5rem; color: var(--re-red); text-shadow: 4px 4px 0px #000; margin: 0; transition: font-size 0.3s; }
+.status-bar { background: rgba(0, 0, 0, 0.85); padding: 10px; border-top: 2px solid var(--re-red); width: 100%; text-align: center; box-sizing: border-box; }
+.green-text { color: #4caf50; }
+
+/* Grid fijo para evitar que las cards se muevan, pero con flex-wrap para que bajen en celulares */
+.game-grid {
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+    width: 95%;
+    max-width: 1100px;
+    margin-top: 20px;
+    flex-wrap: wrap; /* MAGIA RESPONSIVE: Permite que las tarjetas bajen si no caben */
+}
+
+.card {
+    flex: 1;
+    min-width: 280px; /* Reducido un poco para que quepa en pantallas de móviles pequeños */
+    max-width: 350px;
+    background: rgba(0, 0, 0, 0.9);
+    border: 2px solid #444;
+    display: flex;
+    flex-direction: column;
+}
+
+.card-image { height: 180px; background-size: cover; background-position: center; border-bottom: 3px solid white; }
+.re-card { border-left: 8px solid var(--re-red); }
+.mm-card { border-left: 8px solid var(--mm-blue); }
+.mc-card { border-left: 8px solid var(--mc-green); }
+
+.card-content { padding: 20px; text-align: center; flex-grow: 1; display: flex; flex-direction: column; justify-content: space-between; }
+
+/* Inventario y Crafteo */
+.re-inventory { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 10px 0; }
+.slot, .c-slot, .result-slot { 
+    background: #1a1a1a; border: 1px solid #333; display: flex; align-items: center; justify-content: center; 
+    box-shadow: inset -2px -2px #555, inset 2px 2px #fff; 
+}
+.slot { aspect-ratio: 1; cursor: pointer; }
+.minecraft-grid { display: grid; grid-template-columns: repeat(3, 45px); gap: 2px; justify-content: center; background: #8b8b8b; padding: 8px; border: 3px solid #373737; margin: 10px auto; }
+.c-slot { width: 45px; height: 45px; }
+.result-slot { width: 55px; height: 55px; margin: 15px auto; }
+
+.mc-item { width: 32px; height: 32px; image-rendering: pixelated; }
+
+.energy-tank { width: 35px; height: 80px; border: 2px solid white; margin: 10px auto; position: relative; background: #000; }
+#energy-fill { background: var(--mm-blue); width: 100%; position: absolute; bottom: 0; transition: height 0.3s; }
+
+.btn-action { background: white; color: black; border: none; padding: 12px; font-weight: bold; cursor: pointer; text-transform: uppercase; margin-top: 10px; width: 100%; box-sizing: border-box;}
+.mc-btn-style { background: var(--mc-green); color: white; }
+
+.hidden { display: none; }
+
+/* Logro antiguo (por si lo necesitas de respaldo) */
+.steam-achievement { background: #1b2838; border-radius: 4px; display: flex; padding: 15px; width: 350px; border: 1px solid #333; margin: 40px auto; }
+.ach-info { margin-left: 15px; text-align: left; }
+.ach-name { color: #fff; font-weight: bold; }
+
+
+/* --- ESTILOS NUEVOS DEL PERFIL DE STEAM (FOOTER) --- */
+.steam-profile-card {
+    background: linear-gradient(to right, #11141a, #1a222c);
+    border-radius: 4px;
+    display: flex;
+    padding: 25px;
+    width: 800px; /* Ancho para parecerse al perfil real de Steam */
+    max-width: 95vw;
+    margin: 40px auto;
+    font-family: Arial, Helvetica, sans-serif; /* Fuente original de Steam */
+    color: #8f98a0;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.9);
+    border: 1px solid #333;
+    text-align: left;
+    box-sizing: border-box;
+}
+
+.sp-avatar-wrapper {
+    position: relative;
+    width: 164px;
+    height: 164px;
+    margin-right: 25px;
+    flex-shrink: 0;
+}
+
+.sp-avatar {
+    width: 160px;
+    height: 160px;
+    border: 2px solid #3d2f4d; /* Borde lila del avatar original */
+    border-radius: 4px;
+    object-fit: cover;
+    box-shadow: 0 0 15px rgba(200, 100, 255, 0.3);
+}
+
+.sp-info {
+    flex-grow: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.sp-header {
+    display: flex;
+    align-items: center;
+    margin-bottom: 5px;
+}
+
+.sp-name {
+    color: #ffffff;
+    font-size: 26px;
+    font-weight: 300;
+}
+
+.sp-arrow {
+    font-size: 12px;
+    margin-left: 8px;
+    color: #8f98a0;
+    cursor: pointer;
+}
+
+.sp-country {
+    font-size: 12px;
+    margin-bottom: 15px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.sp-bio {
+    font-size: 14px;
+    line-height: 1.4;
+    max-width: 400px;
+}
+
+.sp-level-box {
+    width: 200px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+}
+
+.sp-level-title {
+    color: #ffffff;
+    font-size: 22px;
+    font-weight: 300;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 20px;
+}
+
+.sp-level-circle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 2px solid #d95b43; /* Color rojo del nivel 25 en Steam */
+    font-size: 16px;
+    font-weight: normal;
+}
+
+.sp-badge-container {
+    display: flex;
+    align-items: center;
+    background: rgba(0,0,0,0.3);
+    padding: 8px 12px;
+    border-radius: 4px;
+    width: 100%;
+    box-sizing: border-box;
+    margin-bottom: 15px;
+}
+
+.sp-badge-icon {
+    width: 40px;
+    height: 40px;
+    margin-right: 10px;
+}
+
+.sp-badge-text {
+    font-size: 12px;
+}
+
+.sp-badge-name {
+    color: #ffffff;
+    margin-bottom: 2px;
+}
+
+.sp-buttons {
+    display: flex;
+    gap: 5px;
+    width: 100%;
+    justify-content: flex-end;
+}
+
+.sp-btn {
+    background: rgba(255,255,255,0.1);
+    color: #d2d2d2;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 2px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.sp-btn:hover {
+    background: rgba(255,255,255,0.2);
+    color: #ffffff;
+}
+
+/* ========================================================
+   REGLAS RESPONSIVE (MÓVILES Y TABLETS)
+   ======================================================== */
+@media screen and (max-width: 850px) {
+    /* La tarjeta de Steam se apila verticalmente en pantallas más chicas */
+    .steam-profile-card {
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        padding: 20px 15px;
+    }
+
+    .sp-avatar-wrapper {
+        margin-right: 0;
+        margin-bottom: 15px;
+    }
+
+    .sp-header, .sp-country {
+        justify-content: center; /* Centrar el nombre y la bandera */
+    }
+
+    .sp-bio {
+        margin: 0 auto 15px auto;
+    }
+
+    .sp-level-box {
+        width: 100%;
+        align-items: center;
+        margin-top: 10px;
+    }
+
+    .sp-buttons {
+        justify-content: center;
+    }
+}
+
+@media screen and (max-width: 500px) {
+    /* Ajustes extra para teléfonos muy delgados */
+    .main-title {
+        font-size: 2.5rem; /* Letra un poco más chica para que no se salga */
+    }
+    
+    .card {
+        min-width: 100%; /* La tarjeta ocupa todo el ancho disponible */
+    }
+}

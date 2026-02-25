@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Survival Birthday - Steve Flores</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<audio id="bg-music" src="FelizCum.mp3" loop></audio>
+<header>
+    <h1 class="main-title">HAPPY BIRTHDAY</h1>
+    <div class="status-bar">
+        <span class="green-text">STATUS: 200 OK</span> | 
+        <span id="player-tag" class="green-text">PLAYER: CONECTANDO...</span>
+    </div>
+</header>
+
+<main class="game-grid">
+    <section class="card re-card">
+        <div class="card-image" style="background-image: url('Residentevil.jpg');"></div>
+        <div class="card-content">
+            <h2 class="card-title">RESIDENT EVIL</h2>
+            <p class="subtitle">ITEMS EN EL BAÚL: <span id="re-count">4</span></p>
+            <div class="re-inventory">
+                <div class="slot" onclick="collectItem(this)">🌿</div>
+                <div class="slot" onclick="collectItem(this)">🌿</div>
+                <div class="slot" onclick="collectItem(this)">🌿</div>
+                <div class="slot" onclick="collectItem(this)">🔫</div>
+            </div>
+            <button class="btn-action">GESTIONAR INVENTARIO</button>
+        </div>
+    </section>
+
+    <section class="card mm-card hidden" id="megaman-section">
+        <div class="card-image" style="background-image: url('Megaman.jpg');"></div>
+        <div class="card-content">
+            <h2 class="card-title">MEGAMAN</h2>
+            <div class="energy-tank"><div id="energy-fill"></div></div>
+            <button class="btn-action" onclick="chargeEnergy()">RECARGAR TANQUE ⚡</button>
+        </div>
+    </section>
+
+    <section class="card mc-card hidden" id="mc-section">
+        <div class="card-image" style="background-image: url('Mine.webp');"></div>
+        <div class="card-content">
+            <h2 class="card-title">CRAFTING TABLE</h2>
+            <div id="crafting-area">
+                <div class="minecraft-grid">
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Milk_Bucket_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Milk_Bucket_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Milk_Bucket_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Sugar_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Egg_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Sugar_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Wheat_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Wheat_JE2_BE2.png" class="mc-item"></div>
+                    <div class="c-slot"><img src="https://minecraft.wiki/images/Wheat_JE2_BE2.png" class="mc-item"></div>
+                </div>
+            </div>
+            <div id="craft-result" class="hidden">
+                <div class="result-slot">
+                    <img src="Tarta.png" class="mc-item">
+                </div>
+                <p class="mc-text">¡TARTA CRAFTEADA!</p>
+            </div>
+            <button class="btn-action mc-btn-style" id="craft-btn" onclick="craftSurprise()">CRAFTEAR TARTA</button>
+        </div>
+    </section>
+</main>
+
+<footer id="final-msg" class="hidden">
+    <div class="steam-profile-card">
+        <div class="sp-avatar-wrapper">
+            <img id="steam-avatar" src="" alt="Avatar" class="sp-avatar">
+            <div class="sp-avatar-frame"></div>
+        </div>
+        
+        <div class="sp-info">
+            <div class="sp-header">
+                <span class="sp-name" id="steam-name">WaWazz</span>
+                <span class="sp-arrow">▼</span>
+            </div>
+            <div class="sp-country">
+                <img src="https://community.cloudflare.steamstatic.com/public/images/countryflags/pe.gif" alt="Peru"> Peru
+            </div>
+            <div class="sp-bio">
+                <span style="color: #4caf50; font-weight: bold; font-size: 1.1em;">¡Feliz Cumpleaños Steve Flores! 🎂🎁</span>
+            </div>
+        </div>
+
+        <div class="sp-level-box">
+            <div class="sp-level-title">
+                Nivel <span class="sp-level-circle">25</span>
+            </div>
+            
+        </div>
+    </div>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>
