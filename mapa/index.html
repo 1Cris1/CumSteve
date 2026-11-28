@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#11191d">
+<title>Manzanas y Lotes</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+:root{
+  --panel:#18232a; --panel2:#213039; --line:#2f414b; --fg:#e8f0f2; --muted:#9db0b8;
+  --acc:#0f6b58; --acc2:#1fb38c; --err:#ff8a80; --warn:#ffcc66;
+  --shadow:0 4px 18px rgba(0,0,0,.35);
+  --sb:env(safe-area-inset-bottom,0px); --st:env(safe-area-inset-top,0px);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#11191d;color:var(--fg);
+  font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;-webkit-tap-highlight-color:transparent}
+#map{position:fixed;inset:0;background:#ebe6da}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+svg{display:block}
+[hidden]{display:none!important}
+
+/* ---------- barra de búsqueda ---------- */
+.topbar{position:fixed;z-index:1001;top:calc(10px + var(--st));left:10px;right:10px;max-width:560px;margin:0 auto}
+.search{display:flex;align-items:center;gap:6px;background:var(--panel);border-radius:30px;padding:6px;box-shadow:var(--shadow)}
+.search input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--fg);font-size:16px;padding:10px 4px}
+.search input::placeholder{color:var(--muted)}
+.search input::-webkit-search-cancel-button{display:none}
+.ibtn{width:44px;height:44px;flex:none;border-radius:50%;display:grid;place-items:center}
+.ibtn.acc{background:var(--acc)}
+.ibtn svg{width:22px;height:22px}
+.results{margin-top:8px;background:var(--panel);border-radius:18px;box-shadow:var(--shadow);max-height:52vh;overflow:auto;padding:6px}
+.res{display:block;width:100%;text-align:left;padding:10px 12px;border-radius:12px}
+.res:hover,.res:focus{background:var(--panel2);outline:0}
+.res b{display:block;font-weight:600}
+.res span{display:block;color:var(--muted);font-size:13px}
+.res-msg{padding:12px;color:var(--muted)}
+.chip{display:flex;align-items:center;gap:8px;width:max-content;max-width:100%;margin:8px auto 0;
+  background:rgba(24,35,42,.94);border-radius:20px;padding:7px 14px;font-size:13px;box-shadow:var(--shadow)}
+.chip.err{color:var(--err)}
+.chip button{color:var(--acc2);font-weight:600}
+.spin{width:14px;height:14px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* ---------- botones flotantes ---------- */
+.fabs{position:fixed;z-index:1000;right:12px;bottom:calc(84px + var(--sb));display:flex;flex-direction:column;gap:14px}
+.fab{width:56px;height:56px;border-radius:50%;background:var(--panel);display:grid;place-items:center;box-shadow:var(--shadow)}
+.fab svg{width:26px;height:26px}
+.fab.on{background:var(--acc)}
+.fab.busy svg{animation:sp 1.2s linear infinite}
+
+/* ---------- selector de mapa base ---------- */
+.basebar{position:fixed;z-index:1000;left:12px;bottom:calc(16px + var(--sb));display:flex;gap:2px;background:var(--panel);border-radius:28px;padding:5px;box-shadow:var(--shadow)}
+.basebar button{padding:10px 13px;border-radius:22px;color:var(--muted);font-weight:600;font-size:14px}
+.basebar button.on{background:var(--acc);color:#fff}
+body.sheet-open .basebar,body.sheet-open .fabs{display:none}
+
+/* ---------- controles Leaflet ---------- */
+.leaflet-bottom.leaflet-left{bottom:calc(66px + var(--sb))}
+.leaflet-control-scale{margin-left:12px!important;margin-bottom:6px!important}
+.leaflet-control-scale-line{background:rgba(255,255,255,.85);border-color:#333;color:#111;font-size:12px}
+.leaflet-control-attribution{font-size:10px;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.leaflet-container{font:inherit}
+
+/* ---------- etiquetas ---------- */
+.lbl{width:0;height:0;pointer-events:none}
+.lbl span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font-size:11px;font-weight:700;line-height:1;
+  padding:2px 4px;border-radius:4px}
+.lbl-mz span{color:#7c2d12;background:rgba(255,247,237,.85)}
+.lbl-mz.d span{color:#1a1a1a;background:rgba(255,213,74,.9)}
+.lbl-n span{font-size:10px;font-weight:600;color:#3f2a1d;padding:0;background:none;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff}
+.lbl-n.d span{color:#fff;text-shadow:0 0 2px #000,0 0 3px #000}
+.pin{width:0;height:0}
+.pin i{position:absolute;left:-9px;top:-9px;width:18px;height:18px;border-radius:50%;background:#1fb38c;border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5)}
+.me i{background:#2b7de9}
+
+/* ---------- hojas inferiores (info y capas) ---------- */
+.sheet{position:fixed;z-index:1002;left:0;right:0;bottom:0;max-width:600px;margin:0 auto;background:var(--panel);
+  border-radius:22px 22px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.4);max-height:62vh;overflow:auto;
+  padding:8px 16px calc(16px + var(--sb))}
+.sheet-top{position:sticky;top:-8px;background:var(--panel);display:flex;align-items:center;justify-content:space-between;padding:8px 0 4px;z-index:1}
+.grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:2px auto 6px}
+.xbtn{width:36px;height:36px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;flex:none}
+.xbtn svg{width:18px;height:18px}
+.badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--acc2)}
+h2{margin:2px 0 2px;font-size:20px;line-height:1.25}
+h3{margin:18px 0 8px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.sub{color:var(--muted);font-size:14px;margin-bottom:6px}
+.sec{border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+.sec:first-of-type{border-top:0;margin-top:4px}
+.kv{display:grid;grid-template-columns:minmax(96px,auto) 1fr;gap:5px 12px;font-size:14px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;word-break:break-word}
+.big{font-size:24px;font-weight:700;margin:2px 0}
+.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.btn{background:var(--panel2);border-radius:20px;padding:9px 14px;font-weight:600;font-size:14px}
+.btn.pri{background:var(--acc);color:#fff}
+details summary{cursor:pointer;color:var(--acc2);font-size:13px;margin-top:6px}
+.row{display:flex;align-items:flex-start;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .t{flex:1}
+.row .t b{display:block}
+.row .t small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.row .st{display:block;font-size:12.5px;margin-top:3px;color:var(--muted)}
+.row .st.ok{color:var(--acc2)} .row .st.err{color:var(--err)}
+.sw{position:relative;width:46px;height:28px;flex:none;margin-top:2px}
+.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;border-radius:14px;background:#3a4d57;transition:.2s}
+.sw i:after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s}
+.sw input:checked+i{background:var(--acc2)}
+.sw input:checked+i:after{transform:translateX(18px)}
+.bases{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.bases button{padding:10px 4px;border-radius:12px;background:var(--panel2);font-weight:600;font-size:13px}
+.bases button.on{background:var(--acc);color:#fff}
+
+/* ---------- medición ---------- */
+.mbar{position:fixed;z-index:1001;left:10px;right:10px;bottom:calc(16px + var(--sb));max-width:560px;margin:0 auto;background:var(--panel);
+  border-radius:20px;box-shadow:var(--shadow);padding:12px 14px}
+.mbar .mt{font-size:15px;margin-bottom:10px}
+.mbar .mt b{font-size:19px}
+.mbar .mt span{display:block;color:var(--muted);font-size:13px}
+.mbar .acts{margin-top:0}
+body.measuring .basebar{display:none}
+body.measuring .fabs{bottom:calc(140px + var(--sb))}
+.mdot{width:0;height:0}
+.mdot i{position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid #e8590c}
+
+.toast{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);bottom:calc(150px + var(--sb));max-width:min(92vw,460px);
+  background:#0d1417;color:#fff;padding:12px 16px;border-radius:14px;box-shadow:var(--shadow);font-size:14.5px;text-align:center}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="topbar">
+  <form class="search" id="searchForm" autocomplete="off">
+    <button type="button" class="ibtn acc" id="menuBtn" aria-label="Capas y opciones">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/></svg>
+    </button>
+    <input id="q" type="search" placeholder="Dirección, distrito o coordenadas" enterkeyhint="search" aria-label="Buscar">
+    <button type="submit" class="ibtn" aria-label="Buscar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#c9d6db" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
+  </form>
+  <div class="results" id="results" hidden></div>
+  <div class="chip" id="chip" hidden></div>
+</div>
+
+<div class="fabs">
+  <button class="fab" id="layersBtn" aria-label="Capas">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
+  </button>
+  <button class="fab" id="measureBtn" aria-label="Medir distancia y área">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="8.5" width="19" height="7" rx="1.5" transform="rotate(-45 12 12)"/><path d="m8.5 10.5 1.5 1.5M11 8l1.5 1.5M13.5 5.5 15 7M6 13l1.5 1.5"/></svg>
+  </button>
+  <button class="fab" id="locateBtn" aria-label="Mi ubicación">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.6" fill="#fff"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+  </button>
+</div>
+
+<div class="basebar" id="basebar">
+  <button data-base="mapa">Mapa</button><button data-base="claro">Claro</button><button data-base="sat">Satélite</button><button data-base="hib">Híbrido</button>
+</div>
+
+<div class="mbar" id="mbar" hidden>
+  <div class="mt" id="mText"></div>
+  <div class="acts">
+    <button class="btn" id="mUndo">Deshacer</button>
+    <button class="btn" id="mClear">Borrar</button>
+    <button class="btn pri" id="mDone">Listo</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheet" hidden role="dialog" aria-label="Información"></div>
+
+<div class="sheet" id="panel" hidden role="dialog" aria-label="Capas">
+  <div class="sheet-top"><div><div class="grab"></div><h2>Capas y datos</h2></div>
+    <button class="xbtn" data-close="panel" aria-label="Cerrar"><svg viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="layerRows"></div>
+  <h3>Mapa base</h3>
+  <div class="bases" id="baseGrid">
+    <button data-base="mapa">Mapa</button><button data-base="claro">Claro</button><button data-base="sat">Satélite</button><button data-base="hib">Híbrido</button>
+  </div>
+  <div class="acts"><button class="btn" id="reloadBtn">Recargar datos de esta zona</button></div>
+  <p class="note">Todo es gratis y sin cuenta. Las manzanas se calculan con las calles de OpenStreetMap, y los lotes son las construcciones mapeadas allí. La letra de manzana y el número de lote <b>oficiales</b> solo aparecen donde COFOPRI publica su catastro.</p>
+  <p class="note">Datos: © colaboradores de OpenStreetMap (ODbL) · COFOPRI · Esri · CARTO · búsqueda Nominatim.</p>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+<!-- ================= NÚCLEO DE CÁLCULO (sin DOM; se puede probar aparte) ================= -->
+<script id="mz-core">
+(function (root) {
+'use strict';
+var R = 6371008.8, D2R = Math.PI / 180;
+
+function makeProj(lat0, lon0) {
+  var k = Math.cos(lat0 * D2R);
+  return {
+    fwd: function (lat, lon) { return [R * (lon - lon0) * D2R * k, R * (lat - lat0) * D2R]; },
+    inv: function (p) { return [lat0 + p[1] / R / D2R, lon0 + p[0] / R / D2R / k]; }
+  };
+}
+
+/* ---------- geometría plana (metros) ---------- */
+function sub(a, b) { return [a[0] - b[0], a[1] - b[1]]; }
+function cross(a, b) { return a[0] * b[1] - a[1] * b[0]; }
+function d2(a, b) { var x = a[0] - b[0], y = a[1] - b[1]; return x * x + y * y; }
+function unit(v) { var l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; }
+function area(p) { var s = 0, n = p.length; for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
+function perim(p) { var s = 0, n = p.length; for (var i = 0; i < n; i++) s += Math.sqrt(d2(p[i], p[(i + 1) % n])); return s; }
+function plen(p) { var s = 0; for (var i = 1; i < p.length; i++) s += Math.sqrt(d2(p[i - 1], p[i])); return s; }
+function segDist(p, a, b) {
+  var vx = b[0] - a[0], vy = b[1] - a[1], L = vx * vx + vy * vy;
+  if (!L) return Math.sqrt(d2(p, a));
+  var t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L));
+  return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy);
+}
+function simplify(pts, tol) {
+  if (pts.length <= 2) return pts;
+  var keep = new Uint8Array(pts.length), st = [[0, pts.length - 1]];
+  keep[0] = keep[pts.length - 1] = 1;
+  while (st.length) {
+    var s = st.pop(), a = s[0], b = s[1], md = 0, mi = -1;
+    for (var i = a + 1; i < b; i++) { var d = segDist(pts[i], pts[a], pts[b]); if (d > md) { md = d; mi = i; } }
+    if (md > tol) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+  }
+  return pts.filter(function (_, i) { return keep[i]; });
+}
+function orient(a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+function isSimple(p) {
+  var n = p.length; if (n < 3) return false;
+  for (var i = 0; i < n; i++) {
+    var a = p[i], b = p[(i + 1) % n];
+    var minx = Math.min(a[0], b[0]), maxx = Math.max(a[0], b[0]), miny = Math.min(a[1], b[1]), maxy = Math.max(a[1], b[1]);
+    for (var j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      var c = p[j], d = p[(j + 1) % n];
+      if (Math.max(c[0], d[0]) < minx || Math.min(c[0], d[0]) > maxx || Math.max(c[1], d[1]) < miny || Math.min(c[1], d[1]) > maxy) continue;
+      var o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
+      if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return false;
+    }
+  }
+  return true;
+}
+/* Recorta un polígono CCW hacia adentro; ws[i] = distancia para el lado i (p[i] -> p[i+1]). */
+function offsetIn(p, ws) {
+  var n = p.length, out = [];
+  for (var i = 0; i < n; i++) {
+    var ip = (i - 1 + n) % n, a = p[ip], c = p[i], b = p[(i + 1) % n];
+    var d1 = unit(sub(c, a)), d2v = unit(sub(b, c));
+    var n1 = [-d1[1], d1[0]], n2 = [-d2v[1], d2v[0]];
+    var w1 = ws[ip], w2 = ws[i];
+    var cr = cross(d1, d2v), dot = d1[0] * d2v[0] + d1[1] * d2v[1];
+    if (Math.abs(cr) < 0.03) {
+      if (dot > 0) { var w = (w1 + w2) / 2, nn = unit([n1[0] + n2[0], n1[1] + n2[1]]); out.push([c[0] + nn[0] * w, c[1] + nn[1] * w]); }
+      else { out.push([c[0] + n1[0] * w1, c[1] + n1[1] * w1], [c[0] + n2[0] * w2, c[1] + n2[1] * w2]); }
+      continue;
+    }
+    var p1 = [a[0] + n1[0] * w1, a[1] + n1[1] * w1], p2 = [c[0] + n2[0] * w2, c[1] + n2[1] * w2];
+    var t = cross(sub(p2, p1), d2v) / cr, q = [p1[0] + d1[0] * t, p1[1] + d1[1] * t];
+    if (cr < 0 && Math.sqrt(d2(q, c)) > 2.5 * Math.max(w1, w2)) {
+      out.push([c[0] + n1[0] * w1, c[1] + n1[1] * w1], [c[0] + n2[0] * w2, c[1] + n2[1] * w2]);
+    } else out.push(q);
+  }
+  var clean = [];
+  for (var k = 0; k < out.length; k++) if (!clean.length || d2(out[k], clean[clean.length - 1]) > 0.0025) clean.push(out[k]);
+  if (clean.length > 2 && d2(clean[0], clean[clean.length - 1]) < 0.0025) clean.pop();
+  return clean;
+}
+function tryInset(p, ws, A) {
+  var r = offsetIn(p, ws);
+  if (r.length >= 3) { var a = area(r); if (a > 0.12 * A && a < A && isSimple(r)) return r; }
+  var u = ws.map(function () { return 3; });
+  r = offsetIn(p, u);
+  if (r.length >= 3) { var a2 = area(r); if (a2 > 0.12 * A && a2 < A && isSimple(r)) return r; }
+  return null;
+}
+function labelPoint(p) {
+  var A = area(p), cx = 0, cy = 0, n = p.length;
+  for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n], f = a[0] * b[1] - b[0] * a[1]; cx += (a[0] + b[0]) * f; cy += (a[1] + b[1]) * f; }
+  var c = A ? [cx / (6 * A), cy / (6 * A)] : p[0];
+  if (pip(c[0], c[1], p)) return c;
+  var xs = [];
+  for (var j = 0; j < n; j++) {
+    var u = p[j], v = p[(j + 1) % n];
+    if ((u[1] > c[1]) !== (v[1] > c[1])) xs.push(u[0] + (c[1] - u[1]) * (v[0] - u[0]) / (v[1] - u[1]));
+  }
+  xs.sort(function (x, y) { return x - y; });
+  var best = null, bw = -1;
+  for (var k = 0; k + 1 < xs.length; k += 2) if (xs[k + 1] - xs[k] > bw) { bw = xs[k + 1] - xs[k]; best = [(xs[k] + xs[k + 1]) / 2, c[1]]; }
+  return best || c;
+}
+function pip(x, y, p) {
+  var ins = false;
+  for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
+    var xi = p[i][0], yi = p[i][1], xj = p[j][0], yj = p[j][1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) ins = !ins;
+  }
+  return ins;
+}
+
+/* ---------- reglas de calles (OSM) ---------- */
+var MAJOR = /^(motorway|trunk|primary|secondary|tertiary)$/;
+function isOneway(t) { return t.oneway === 'yes' || t.oneway === '1' || t.oneway === '-1' || t.junction === 'roundabout'; }
+function acceptWay(t) {
+  if (!t) return false;
+  if (t.area === 'yes') return false;
+  if (t.tunnel && t.tunnel !== 'no') return false;
+  if (t.covered === 'yes' || t.indoor === 'yes') return false;
+  var h = t.highway;
+  if (h) {
+    if (/^(proposed|construction|platform|bus_stop|corridor|elevator|raceway|abandoned|disused|razed|rest_area|services)$/.test(h)) return false;
+    if (h === 'service' && /^(driveway|parking_aisle|drive-through|emergency_access)$/.test(t.service || '')) return false;
+    if (/^(footway|path|steps|cycleway|bridleway|track)$/.test(h)) {
+      if (/^(sidewalk|crossing|access_aisle|traffic_island)$/.test(t.footway || '')) return false;
+      return !!t.name;
+    }
+    return true;
+  }
+  if (t.railway) return /^(rail|light_rail|subway|tram)$/.test(t.railway);
+  if (t.waterway) return /^(river|canal)$/.test(t.waterway);
+  return false;
+}
+/* distancia aproximada del eje de la calle al borde de la manzana (vereda incluida), en metros */
+function halfWidth(t) {
+  var w = parseFloat(String(t.width || '').replace(',', '.'));
+  if (w > 2 && w < 80) return Math.min(25, w / 2 + 2);
+  if (t.railway) return 5;
+  if (t.waterway) return t.waterway === 'river' ? 10 : 4;
+  var ow = isOneway(t);
+  switch (t.highway) {
+    case 'motorway': case 'trunk': return ow ? 9 : 15;
+    case 'primary': return ow ? 8 : 12;
+    case 'secondary': return ow ? 7 : 10;
+    case 'tertiary': return ow ? 6 : 8;
+    case 'motorway_link': case 'trunk_link': case 'primary_link': case 'secondary_link': case 'tertiary_link': return 5;
+    case 'residential': case 'unclassified': case 'road': case 'living_street': return 6;
+    case 'service': return 4;
+    case 'pedestrian': return 3;
+    default: return 1.5;
+  }
+}
+function streetName(t) {
+  return t.name || t['name:es'] || t.ref || (t.railway ? 'Vía férrea' : t.waterway ? (t.waterway === 'river' ? 'Río' : 'Canal') : '');
+}
+
+/* ---------- MANZANAS: polígonos encerrados por las calles ---------- */
+function buildBlocks(osm, opt) {
+  opt = opt || {};
+  var maxArea = opt.maxArea || 600000;
+  var nodes = new Map(), ways = [], els = (osm && osm.elements) || [];
+  for (var i = 0; i < els.length; i++) {
+    var e = els[i];
+    if (e.type === 'node') nodes.set(e.id, e);
+    else if (e.type === 'way' && e.nodes && acceptWay(e.tags || {})) ways.push(e);
+  }
+  if (!ways.length || !nodes.size) return [];
+  var mnA = 90, mxA = -90, mnO = 180, mxO = -180;
+  nodes.forEach(function (n) { if (n.lat < mnA) mnA = n.lat; if (n.lat > mxA) mxA = n.lat; if (n.lon < mnO) mnO = n.lon; if (n.lon > mxO) mxO = n.lon; });
+  var P = makeProj((mnA + mxA) / 2, (mnO + mxO) / 2), xy = new Map();
+  function XY(id) { var p = xy.get(id); if (!p) { var n = nodes.get(id); p = P.fwd(n.lat, n.lon); xy.set(id, p); } return p; }
+
+  var use = new Map(), wl = [];
+  ways.forEach(function (w) {
+    var ids = [];
+    w.nodes.forEach(function (id) { if (nodes.has(id) && ids[ids.length - 1] !== id) ids.push(id); });
+    if (ids.length < 2) return;
+    wl.push({ ids: ids, tags: w.tags || {} });
+    for (var k = 0; k < ids.length; k++) use.set(ids[k], (use.get(ids[k]) || 0) + ((k === 0 || k === ids.length - 1) ? 2 : 1));
+  });
+
+  var edges = [], seen = new Set();
+  wl.forEach(function (w) {
+    var hw = halfWidth(w.tags), name = streetName(w.tags), mj = MAJOR.test(w.tags.highway || '') && isOneway(w.tags);
+    var s = 0;
+    for (var k = 1; k < w.ids.length; k++) {
+      if (k === w.ids.length - 1 || use.get(w.ids[k]) >= 2) {
+        var seg = w.ids.slice(s, k + 1); s = k;
+        if (seg[0] === seg[seg.length - 1] && seg.length < 4) continue;
+        var k1 = seg.join(','), k2 = seg.slice().reverse().join(','), key = k1 < k2 ? k1 : k2;
+        if (seen.has(key)) continue; seen.add(key);
+        edges.push({ u: seg[0], v: seg[seg.length - 1], ids: seg, hw: hw, name: name, mj: mj });
+      }
+    }
+  });
+
+  var H = [];
+  edges.forEach(function (e) {
+    var pts = e.ids.map(XY);
+    var a = { o: e.u, d: e.v, pts: pts, hw: e.hw, name: e.name, mj: e.mj, alive: true };
+    var b = { o: e.v, d: e.u, pts: pts.slice().reverse(), hw: e.hw, name: e.name, mj: e.mj, alive: true };
+    a.twin = H.length + 1; b.twin = H.length; H.push(a, b);
+  });
+  var outs = new Map();
+  H.forEach(function (h, i) { var l = outs.get(h.o); if (!l) { l = []; outs.set(h.o, l); } l.push(i); });
+
+  // quitar calles sin salida (no encierran nada)
+  var deg = new Map(), stack = [];
+  outs.forEach(function (l, v) { deg.set(v, l.length); if (l.length === 1) stack.push(v); });
+  while (stack.length) {
+    var v = stack.pop();
+    if (deg.get(v) !== 1) continue;
+    var hi = -1, lst = outs.get(v);
+    for (var q = 0; q < lst.length; q++) if (H[lst[q]].alive) { hi = lst[q]; break; }
+    if (hi < 0) continue;
+    var h = H[hi]; h.alive = false; H[h.twin].alive = false;
+    deg.set(v, deg.get(v) - 1);
+    var w2 = h.d; deg.set(w2, deg.get(w2) - 1); if (deg.get(w2) === 1) stack.push(w2);
+  }
+  outs.forEach(function (l, v) {
+    var al = l.filter(function (i) { return H[i].alive; });
+    al.forEach(function (i) {
+      var h = H[i], p0 = h.pts[0], k = 1;
+      while (k < h.pts.length - 1 && d2(h.pts[k], p0) < 1e-4) k++;
+      h.ang = Math.atan2(h.pts[k][1] - p0[1], h.pts[k][0] - p0[0]);
+    });
+    al.sort(function (x, y) { return H[x].ang - H[y].ang; });
+    al.forEach(function (i, k) { H[i].pos = k; });
+    outs.set(v, al);
+  });
+
+  var vis = new Uint8Array(H.length), blocks = [];
+  for (var s0 = 0; s0 < H.length; s0++) {
+    if (!H[s0].alive || vis[s0]) continue;
+    var cyc = [], cur = s0, g = 0, ok = true;
+    do {
+      vis[cur] = 1; cyc.push(cur);
+      var l2 = outs.get(H[cur].d), p = H[H[cur].twin].pos;
+      if (!l2 || !l2.length || p == null) { ok = false; break; }
+      cur = l2[(p - 1 + l2.length) % l2.length];
+      if (++g > 60000) { ok = false; break; }
+    } while (cur !== s0);
+    if (!ok) continue;
+    var b = makeBlock(cyc);
+    if (b) blocks.push(b);
+  }
+  return blocks;
+
+  function makeBlock(cyc) {
+    var pts = [], ws = [], streets = new Map(), set = new Set(cyc), bridge = false, mjLen = 0, tot = 0;
+    cyc.forEach(function (hi) {
+      var h = H[hi];
+      if (set.has(h.twin)) bridge = true;
+      var sp = simplify(h.pts, 0.35);
+      for (var k = 0; k < sp.length - 1; k++) { pts.push(sp[k]); ws.push(h.hw); }
+      var L = plen(h.pts); tot += L; if (h.mj) mjLen += L;
+      if (h.name) streets.set(h.name, (streets.get(h.name) || 0) + L);
+    });
+    if (pts.length < 3) return null;
+    var A = area(pts);
+    if (A <= 0 || A < 40 || A > maxArea) return null;        // A<=0: cara exterior
+    var Pm = perim(pts), thick = 2 * A / Pm;
+    if (thick < 5) return null;                                // franja angosta
+    if (mjLen / tot >= 0.5 && thick < 20) return null;         // berma central de avenida
+    var ring = bridge ? null : tryInset(pts, ws, A);
+    if (!ring) { if (A < 2000) return null; ring = pts; }
+    var A2 = area(ring);
+    if (A2 < 50) return null;
+    var ll = ring.map(P.inv), bb = [90, 180, -90, -180];
+    ll.forEach(function (c) { if (c[0] < bb[0]) bb[0] = c[0]; if (c[1] < bb[1]) bb[1] = c[1]; if (c[0] > bb[2]) bb[2] = c[0]; if (c[1] > bb[3]) bb[3] = c[1]; });
+    var st = []; streets.forEach(function (len, name) { st.push({ name: name, len: len }); });
+    st.sort(function (x, y) { return y.len - x.len; });
+    return { ring: ll, area: A2, perimeter: perim(ring), grossArea: A, streets: st, label: P.inv(labelPoint(ring)), bb: bb };
+  }
+}
+
+/* ---------- LOTES / construcciones y numeración ---------- */
+function buildLots(osm) {
+  var lots = [], nums = [], els = (osm && osm.elements) || [], P = null;
+  for (var i = 0; i < els.length; i++) {
+    var e = els[i], t = e.tags || {};
+    if (e.type === 'node') {
+      if (t['addr:housenumber']) nums.push({ lat: e.lat, lng: e.lon, num: t['addr:housenumber'], street: t['addr:street'] || '' });
+      continue;
+    }
+    if (e.type !== 'way' || !e.geometry) continue;
+    var g = e.geometry.filter(Boolean);
+    if (g.length < 2) continue;
+    if (!P) P = makeProj(g[0].lat, g[0].lon);
+    var closed = g.length >= 4 && g[0].lat === g[g.length - 1].lat && g[0].lon === g[g.length - 1].lon;
+    var ring = (closed ? g.slice(0, -1) : g).map(function (c) { return [c.lat, c.lon]; });
+    var xyr = ring.map(function (c) { return P.fwd(c[0], c[1]); });
+    var A = closed ? Math.abs(area(xyr)) : 0;
+    var cen = ring[0];
+    if (closed && A > 0) { var lp = xyr; if (area(lp) < 0) lp = lp.slice().reverse(); cen = P.inv(labelPoint(lp)); }
+    if (t['addr:housenumber']) nums.push({ lat: cen[0], lng: cen[1], num: t['addr:housenumber'], street: t['addr:street'] || '' });
+    if (t.building && closed && A >= 4) {
+      var bb = [90, 180, -90, -180];
+      ring.forEach(function (c) { if (c[0] < bb[0]) bb[0] = c[0]; if (c[1] < bb[1]) bb[1] = c[1]; if (c[0] > bb[2]) bb[2] = c[0]; if (c[1] > bb[3]) bb[3] = c[1]; });
+      lots.push({ ring: ring, area: A, perimeter: perim(xyr), tags: t, bb: bb, center: cen, id: e.id });
+    }
+  }
+  return { lots: lots, nums: nums };
+}
+
+/* ---------- utilidades lat/lng ---------- */
+function pointInRingLL(lat, lng, ring) { return pip(lng, lat, ring.map(function (c) { return [c[1], c[0]]; })); }
+function areaLL(ll) {
+  if (ll.length < 3) return 0;
+  var P = makeProj(ll[0][0], ll[0][1]);
+  return Math.abs(area(ll.map(function (c) { return P.fwd(c[0], c[1]); })));
+}
+
+/* ---------- UTM (WGS84) ---------- */
+var UA = 6378137, UF = 1 / 298.257223563, E2 = UF * (2 - UF), EP2 = E2 / (1 - E2), K0 = 0.9996;
+function toUTM(lat, lon) {
+  var zone = Math.floor((lon + 180) / 6) + 1, lon0 = ((zone - 1) * 6 - 180 + 3) * D2R;
+  var ph = lat * D2R, N = UA / Math.sqrt(1 - E2 * Math.sin(ph) * Math.sin(ph)), T = Math.tan(ph) * Math.tan(ph);
+  var C = EP2 * Math.cos(ph) * Math.cos(ph), A = Math.cos(ph) * (lon * D2R - lon0);
+  var M = UA * ((1 - E2 / 4 - 3 * E2 * E2 / 64 - 5 * E2 * E2 * E2 / 256) * ph - (3 * E2 / 8 + 3 * E2 * E2 / 32 + 45 * E2 * E2 * E2 / 1024) * Math.sin(2 * ph)
+    + (15 * E2 * E2 / 256 + 45 * E2 * E2 * E2 / 1024) * Math.sin(4 * ph) - (35 * E2 * E2 * E2 / 3072) * Math.sin(6 * ph));
+  var x = K0 * N * (A + (1 - T + C) * A * A * A / 6 + (5 - 18 * T + T * T + 72 * C - 58 * EP2) * Math.pow(A, 5) / 120) + 500000;
+  var y = K0 * (M + N * Math.tan(ph) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24 + (61 - 58 * T + T * T + 600 * C - 330 * EP2) * Math.pow(A, 6) / 720));
+  if (lat < 0) y += 10000000;
+  return { zone: zone, south: lat < 0, e: x, n: y };
+}
+function fromUTM(zone, south, x, y) {
+  x -= 500000; if (south) y -= 10000000;
+  var lon0 = ((zone - 1) * 6 - 180 + 3) * D2R, M = y / K0;
+  var mu = M / (UA * (1 - E2 / 4 - 3 * E2 * E2 / 64 - 5 * E2 * E2 * E2 / 256));
+  var e1 = (1 - Math.sqrt(1 - E2)) / (1 + Math.sqrt(1 - E2));
+  var p1 = mu + (3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4) / 32) * Math.sin(4 * mu)
+    + (151 * Math.pow(e1, 3) / 96) * Math.sin(6 * mu) + (1097 * Math.pow(e1, 4) / 512) * Math.sin(8 * mu);
+  var s = Math.sin(p1), c = Math.cos(p1), N1 = UA / Math.sqrt(1 - E2 * s * s), T1 = Math.tan(p1) * Math.tan(p1), C1 = EP2 * c * c;
+  var R1 = UA * (1 - E2) / Math.pow(1 - E2 * s * s, 1.5), D = x / (N1 * K0);
+  var lat = p1 - (N1 * Math.tan(p1) / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * EP2) * Math.pow(D, 4) / 24
+    + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * EP2 - 3 * C1 * C1) * Math.pow(D, 6) / 720);
+  var lon = lon0 + (D - (1 + 2 * T1 + C1) * Math.pow(D, 3) / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * EP2 + 24 * T1 * T1) * Math.pow(D, 5) / 120) / c;
+  return [lat / D2R, lon / D2R];
+}
+
+/* ---------- lectura de coordenadas escritas ---------- */
+function okLL(lat, lng) { return isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180; }
+function parseCoords(s) {
+  s = String(s || '').trim(); if (!s) return null;
+  var m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || s.match(/[?&](?:q|query|ll)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i);
+  if (m) return { lat: +m[1], lng: +m[2] };
+  // grados/minutos/segundos: 12°04'25"S 76°56'43"W
+  var dms = [], re = /(\d{1,3})\s*[°º:\s]\s*(\d{1,2})?\s*['′:\s]?\s*(\d{1,2}(?:[.,]\d+)?)?\s*(?:"|″|'')?\s*([NSEWOnsewo])/g, d;
+  while ((d = re.exec(s))) {
+    var v = +d[1] + (d[2] ? +d[2] / 60 : 0) + (d[3] ? parseFloat(d[3].replace(',', '.')) / 3600 : 0), h = d[4].toUpperCase();
+    dms.push({ v: (h === 'S' || h === 'W' || h === 'O') ? -v : v, lat: h === 'N' || h === 'S' });
+  }
+  if (dms.length === 2) {
+    var la = dms[0].lat ? dms[0] : dms[1], lo = dms[0].lat ? dms[1] : dms[0];
+    if (la !== lo && okLL(la.v, lo.v)) return { lat: la.v, lng: lo.v };
+  }
+  // UTM: "18L 285000 8665000", "18 285000 8665000", "285000 8665000" (zona 18 sur por defecto)
+  var u = s.replace(/\b(este|norte|e|n|x|y)\s*[:=]?\s*/gi, ' ').replace(/[,;]/g, ' ').trim();
+  m = u.match(/^(?:(\d{1,2})\s*([C-HJ-NP-Xc-hj-np-x])?\s+)?(\d{6}(?:\.\d+)?)\s+(\d{7}(?:\.\d+)?)$/);
+  if (m) {
+    var zone = m[1] ? +m[1] : 18, band = (m[2] || '').toUpperCase(), south = band ? band < 'N' : true;
+    if (/sur|south|\bs\b/i.test(s)) south = true;
+    if (zone >= 1 && zone <= 60) { var r = fromUTM(zone, south, +m[3], +m[4]); if (okLL(r[0], r[1])) return { lat: r[0], lng: r[1] }; }
+  }
+  // decimales: "-12.0735, -76.9452"
+  m = s.match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+  if (m) {
+    var a = +m[1], b = +m[2];
+    if (Math.abs(a) > 90 || (a < -60 && b > -25 && b < 15)) { var tmp = a; a = b; b = tmp; }
+    if (okLL(a, b) && (String(m[1]).indexOf('.') > 0 || String(m[2]).indexOf('.') > 0)) return { lat: a, lng: b };
+  }
+  return null;
+}
+
+root.MZCore = {
+  makeProj: makeProj, buildBlocks: buildBlocks, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
+  pointInRingLL: pointInRingLL, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords,
+  _t: { area: area, isSimple: isSimple, offsetIn: offsetIn, labelPoint: labelPoint, simplify: simplify }
+};
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<!-- ================= APLICACIÓN ================= -->
+<script>
+(function () {
+'use strict';
+if (!window.L) { document.body.insertAdjacentHTML('beforeend', '<div class="toast">No se pudo cargar el mapa. Revisa tu conexión a internet y recarga.</div>'); return; }
+var C = window.MZCore;
+var $ = function (s) { return document.querySelector(s); };
+var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+var store = {
+  get: function (k, d) { try { var v = localStorage.getItem('mzlt:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set: function (k, v) { try { localStorage.setItem('mzlt:' + k, JSON.stringify(v)); } catch (e) { } }
+};
+var NF0 = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 0 });
+var NF1 = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 1 });
+var NF2 = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 2 });
+function fmtArea(m2) { return m2 >= 10000 ? NF0.format(m2) + ' m² (' + NF2.format(m2 / 10000) + ' ha)' : NF0.format(m2) + ' m²'; }
+function fmtLen(m) { return m >= 1000 ? NF2.format(m / 1000) + ' km' : (m < 100 ? NF1 : NF0).format(m) + ' m'; }
+function fmtLL(ll) { return ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6); }
+function fmtUTM(ll) { var u = C.toUTM(ll.lat, ll.lng); return 'Zona ' + u.zone + (u.south ? ' Sur' : ' Norte') + ' · E ' + NF0.format(u.e) + ' · N ' + NF0.format(u.n); }
+
+var settings = Object.assign({ base: 'mapa', blocks: true, lots: true, nums: true, labels: true, catastro: true }, store.get('settings', {}));
+function saveSettings() { store.set('settings', settings); }
+
+/* ---------- mapa ---------- */
+function parseHash() {
+  var m = location.hash.match(/^#(\d{1,2}(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/);
+  return m ? { z: +m[1], lat: +m[2], lng: +m[3] } : null;
+}
+var v0 = parseHash() || store.get('view', null) || { z: 15, lat: -12.0790, lng: -76.9400 };
+var map = L.map('map', { zoomControl: false, maxZoom: 21, minZoom: 4, zoomSnap: 0.5 }).setView([v0.lat, v0.lng], v0.z);
+map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+L.control.scale({ imperial: false, maxWidth: 110 }).addTo(map);
+['catastro', 'blocks', 'lots', 'sel', 'labels', 'measure'].forEach(function (n, i) {
+  var p = map.createPane(n); p.style.zIndex = 410 + i * 10; if (n === 'labels') p.style.pointerEvents = 'none';
+});
+var rBlocks = L.canvas({ pane: 'blocks', padding: 0.4 }), rLots = L.canvas({ pane: 'lots', padding: 0.4 });
+var rSel = L.svg({ pane: 'sel' }), rMeas = L.svg({ pane: 'measure' });
+
+var ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+function esri(p, o) { return L.tileLayer(ESRI + p + '/MapServer/tile/{z}/{y}/{x}', Object.assign({ maxNativeZoom: 19, maxZoom: 21 }, o || {})); }
+var BASES = {
+  mapa: { dark: false, layers: [esri('World_Street_Map', { attribution: 'Mapa © Esri, HERE, Garmin, © OpenStreetMap' })] },
+  claro: { dark: false, layers: [L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxNativeZoom: 20, maxZoom: 21, attribution: '© OpenStreetMap · © CARTO' })] },
+  sat: { dark: true, layers: [esri('World_Imagery', { attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' })] },
+  hib: { dark: true, layers: [esri('World_Imagery', { attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' }), esri('Reference/World_Transportation'), esri('Reference/World_Boundaries_and_Places')] }
+};
+if (!BASES[settings.base]) settings.base = 'mapa';
+var curBase = null;
+function setBase(k) {
+  if (curBase) BASES[curBase].layers.forEach(function (l) { map.removeLayer(l); });
+  curBase = k; settings.base = k; saveSettings();
+  BASES[k].layers.forEach(function (l) { l.addTo(map); });
+  document.querySelectorAll('[data-base]').forEach(function (b) { b.classList.toggle('on', b.dataset.base === k); });
+  restyle();
+}
+function dark() { return BASES[settings.base].dark; }
+function sty() {
+  var d = dark();
+  return {
+    block: { color: d ? '#ffd54a' : '#c2410c', weight: 1.8, opacity: 0.95, fillColor: d ? '#ffd54a' : '#f97316', fillOpacity: d ? 0.07 : 0.1, renderer: rBlocks, interactive: false },
+    lot: { color: d ? '#f8fafc' : '#86634a', weight: 0.8, opacity: 0.9, fillColor: d ? '#ffffff' : '#fdecc0', fillOpacity: d ? 0.05 : 0.4, renderer: rLots, interactive: false },
+    sel: { color: '#00e5ff', weight: 4, opacity: 1, fill: true, fillColor: '#00e5ff', fillOpacity: 0.12, renderer: rSel, interactive: false },
+    selCat: { color: '#ff2d95', weight: 4, opacity: 1, fill: true, fillColor: '#ff2d95', fillOpacity: 0.12, renderer: rSel, interactive: false }
+  };
+}
+
+/* ---------- avisos ---------- */
+var toastT;
+function toast(msg, ms) { var t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, ms || 3500); }
+var chipT;
+function chip(html, cls, sticky) {
+  var c = $('#chip'); clearTimeout(chipT);
+  if (!html) { c.hidden = true; return; }
+  c.className = 'chip ' + (cls || ''); c.innerHTML = html; c.hidden = false;
+  if (!sticky) chipT = setTimeout(function () { c.hidden = true; }, 3500);
+}
+
+/* ---------- OpenStreetMap (Overpass) ---------- */
+var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+var opBest = 0;
+function overpass(q, signal) {
+  var i = 0, last;
+  function attempt() {
+    if (i >= OVERPASS.length) return Promise.reject(last || new Error('sin servidor'));
+    var idx = (opBest + i) % OVERPASS.length; i++;
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 45000);
+    var onAbort = function () { ctl.abort(); };
+    if (signal) signal.addEventListener('abort', onAbort);
+    return fetch(OVERPASS[idx], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (j.remark && /error|timed out|out of memory/i.test(j.remark) && !(j.elements && j.elements.length)) throw new Error(j.remark);
+        opBest = idx; return j;
+      })
+      .catch(function (e) { if (signal && signal.aborted) throw Object.assign(new Error('abort'), { name: 'AbortError' }); last = e; return attempt(); })
+      .finally(function () { clearTimeout(t); if (signal) signal.removeEventListener('abort', onAbort); });
+  }
+  return attempt();
+}
+var Z_BLOCKS = 16, Z_LOTS = 17, Z_LABELS = 18, Z_SHOW = 15;
+function bboxStr(b) { return [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(function (v) { return v.toFixed(6); }).join(','); }
+function wantBox(view, pad, maxSpan) {
+  var b = view.pad(pad), c = view.getCenter();
+  var hy = Math.min((b.getNorth() - b.getSouth()) / 2, maxSpan / 2), hx = Math.min((b.getEast() - b.getWest()) / 2, maxSpan / 2);
+  return L.latLngBounds([c.lat - hy, c.lng - hx], [c.lat + hy, c.lng + hx]);
+}
+var Q_ROADS = function (bb) {
+  return '[out:json][timeout:40][bbox:' + bb + '];(' +
+    'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|pedestrian|road|service|footway|path|steps|track)$"];' +
+    'way["railway"~"^(rail|light_rail|subway|tram)$"];way["waterway"~"^(river|canal)$"];);out body qt;>;out skel qt;';
+};
+var Q_LOTS = function (bb) { return '[out:json][timeout:40][bbox:' + bb + '];(way["building"];node["addr:housenumber"];way["addr:housenumber"];);out geom qt;'; };
+
+function makeLoader(o) {
+  var st = { box: null, pending: null, ctl: null, busy: false, err: null };
+  st.load = function (force) {
+    if (!settings[o.setting] || map.getZoom() < o.minZoom) return;
+    var view = map.getBounds();
+    if (!force && st.box && st.box.contains(view)) return;
+    if (!force && st.pending && st.pending.contains(view)) return;
+    if (st.ctl) st.ctl.abort();
+    var ctl = st.ctl = new AbortController(), box = wantBox(view, 0.5, o.maxSpan);
+    st.pending = box; st.busy = true; st.err = null; status();
+    overpass(o.query(bboxStr(box)), ctl.signal).then(function (j) {
+      if (ctl !== st.ctl) return;
+      o.build(j); st.box = box;
+    }).catch(function (e) {
+      if (ctl !== st.ctl || e.name === 'AbortError') return;
+      st.err = e; console.warn(o.setting, e);
+    }).finally(function () {
+      if (ctl !== st.ctl) return;
+      st.busy = false; st.ctl = null; st.pending = null; status(true);
+    });
+  };
+  st.reset = function () { if (st.ctl) st.ctl.abort(); st.ctl = null; st.box = st.pending = null; st.busy = false; st.err = null; };
+  return st;
+}
+
+var osm = { blocks: [], lots: [], nums: [] };
+var gBlocks = L.layerGroup(), gLots = L.layerGroup(), gLabels = L.layerGroup().addTo(map), gSel = L.layerGroup().addTo(map), gPin = L.layerGroup().addTo(map);
+var roads = makeLoader({ setting: 'blocks', minZoom: Z_BLOCKS, maxSpan: 0.04, query: Q_ROADS, build: function (j) { osm.blocks = C.buildBlocks(j); drawBlocks(); } });
+var lotsL = makeLoader({ setting: 'lots', minZoom: Z_LOTS, maxSpan: 0.02, query: Q_LOTS, build: function (j) { var r = C.buildLots(j); osm.lots = r.lots; osm.nums = r.nums; drawLots(); } });
+
+function drawBlocks() {
+  gBlocks.clearLayers(); var s = sty().block;
+  if (settings.blocks) osm.blocks.forEach(function (b) { b.layer = L.polygon(b.ring, s); gBlocks.addLayer(b.layer); });
+  drawLabels();
+}
+function drawLots() {
+  gLots.clearLayers(); var s = sty().lot;
+  if (settings.lots) osm.lots.forEach(function (l) { l.layer = L.polygon(l.ring, s); gLots.addLayer(l.layer); });
+  drawLabels();
+}
+function restyle() {
+  var s = sty();
+  osm.blocks.forEach(function (b) { if (b.layer) b.layer.setStyle(s.block); });
+  osm.lots.forEach(function (l) { if (l.layer) l.layer.setStyle(s.lot); });
+  drawLabels();
+}
+function drawLabels() {
+  gLabels.clearLayers();
+  var z = map.getZoom(); if (z < Z_LABELS) return;
+  var vb = map.getBounds().pad(0.15), d = dark() ? ' d' : '', n = 0;
+  if (settings.blocks && settings.labels) osm.blocks.forEach(function (b) {
+    if (n > 250 || !vb.contains(b.label)) return; n++;
+    gLabels.addLayer(L.marker(b.label, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'lbl lbl-mz' + d, iconSize: [0, 0], html: '<span>' + esc(NF0.format(b.area)) + ' m²</span>' }) }));
+  });
+  if (settings.lots && settings.nums && z >= Z_LABELS) {
+    var m = 0;
+    osm.nums.forEach(function (h) {
+      if (m > 500 || !vb.contains([h.lat, h.lng])) return; m++;
+      gLabels.addLayer(L.marker([h.lat, h.lng], { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'lbl lbl-n' + d, iconSize: [0, 0], html: '<span>' + esc(h.num) + '</span>' }) }));
+    });
+  }
+}
+function visibility() {
+  var z = map.getZoom();
+  if (settings.blocks && z >= Z_SHOW) gBlocks.addTo(map); else map.removeLayer(gBlocks);
+  if (settings.lots && z >= Z_LOTS - 0.5) gLots.addTo(map); else map.removeLayer(gLots);
+  catLayersVisibility();
+}
+function status(done) {
+  var z = map.getZoom();
+  if ((settings.blocks || settings.lots) && z < Z_BLOCKS) return chip('Acércate para ver manzanas y lotes', '', true);
+  var busy = [roads.busy && settings.blocks && 'manzanas', lotsL.busy && settings.lots && z >= Z_LOTS && 'lotes'].filter(Boolean);
+  if (busy.length) return chip('<span class="spin"></span>Cargando ' + busy.join(' y ') + '…', '', true);
+  if ((roads.err && settings.blocks) || (lotsL.err && settings.lots && z >= Z_LOTS)) {
+    chip('No se pudo descargar OpenStreetMap. <button id="retryBtn">Reintentar</button>', 'err', true);
+    $('#retryBtn').onclick = function () { roads.reset(); lotsL.reset(); refresh(); };
+    return;
+  }
+  if (!done) return chip('');
+  var parts = [];
+  if (settings.blocks) parts.push(NF0.format(osm.blocks.length) + ' manzanas');
+  if (settings.lots) parts.push(z >= Z_LOTS ? NF0.format(osm.lots.length) + ' lotes/construcciones' : 'acércate más para ver lotes');
+  chip(parts.join(' · '));
+}
+
+/* ---------- CATASTRO OFICIAL COFOPRI (ArcGIS REST, gratis y público) ---------- */
+var CAT_GROUPS = [
+  { key: 'urb', label: 'Catastro urbano', urls: ['https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/CATASTRO_URBANO/MapServer'] },
+  { key: 'for', label: 'Formalización (AA.HH., pueblos)', urls: [
+    'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/FORMALIZACION_WGS84/MapServer',
+    'https://geo.serfor.gob.pe/geoservicios/rest/services/Integracion/Int_IDE_COFOPRI/MapServer',
+    'https://dportalgis.vivienda.gob.pe/dfdserver/rest/services/DGPPVU/COFOPRI/MapServer'] }
+];
+CAT_GROUPS.forEach(function (g) { g.state = 'idle'; g.msg = ''; });
+var jsonpN = 0;
+function jsonp(url, ms) {
+  return new Promise(function (res, rej) {
+    var cb = '__mzcb' + (++jsonpN), s = document.createElement('script');
+    var t = setTimeout(function () { done(); rej(new Error('tiempo agotado')); }, ms);
+    function done() { clearTimeout(t); window[cb] = function () { }; s.remove(); }
+    window[cb] = function (d) { done(); (d && d.error) ? rej(new Error(d.error.message || 'error')) : res(d); };
+    s.onerror = function () { done(); rej(new Error('sin conexión')); };
+    s.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + cb;
+    document.head.appendChild(s);
+  });
+}
+function arcJSON(url, ms) {
+  var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, ms);
+  return fetch(url, { signal: ctl.signal }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (j) { clearTimeout(t); if (j && j.error) throw Object.assign(new Error(j.error.message || 'error'), { arc: true }); return j; })
+    .catch(function (e) { clearTimeout(t); if (e.arc) throw e; return jsonp(url, ms); });
+}
+function findCatLayers(meta) {
+  var leaf = (meta.layers || []).filter(function (l) { return !(l.subLayerIds && l.subLayerIds.length); });
+  var lot = leaf.filter(function (l) { return /lote/i.test(l.name) && !/constru|edifica|habilit/i.test(l.name); });
+  var mz = leaf.filter(function (l) { return /manzana|mzna/i.test(l.name); });
+  return { lot: lot.map(function (l) { return l.id; }), mz: mz.map(function (l) { return l.id; }) };
+}
+function detectGroup(g, from) {
+  g.state = 'detecting'; g.msg = 'Buscando servidor…'; renderPanel();
+  var i = from || 0;
+  function next() {
+    if (i >= g.urls.length) { g.state = 'fail'; g.msg = 'Servidor no disponible ahora. Prueba más tarde.'; renderPanel(); return; }
+    var url = g.urls[i++];
+    arcJSON(url + '?f=json', 12000).then(function (meta) {
+      var ids = findCatLayers(meta);
+      if (!ids.lot.length && !ids.mz.length) return next();
+      g.url = url; g.lotIds = ids.lot; g.mzIds = ids.mz; g.state = 'ok';
+      g.msg = 'Activo · ' + url.replace(/^https?:\/\/([^/]+).*\/([^/]+)\/MapServer$/, '$1 · $2');
+      g.layer = new ArcDyn(url, ids.lot.concat(ids.mz));
+      g.layer.on('fail', function () { if (g.state === 'ok') { g.msg = 'El servidor no devolvió la imagen (puede estar lento).'; renderPanel(); } });
+      g.layer.on('ok', function () { if (g.state === 'ok') { g.msg = 'Activo · ' + url.replace(/^https?:\/\/([^/]+).*\/([^/]+)\/MapServer$/, '$1 · $2'); renderPanel(); } });
+      catLayersVisibility(); renderPanel();
+    }).catch(function () { next(); });
+  }
+  next();
+}
+var ArcDyn = L.Layer.extend({
+  initialize: function (url, ids) { this._url = url; this._ids = ids; this._seq = 0; },
+  onAdd: function (m) { this._m = m; m.on('moveend', this._up, this); this._up(); },
+  onRemove: function (m) { m.off('moveend', this._up, this); if (this._ov) m.removeLayer(this._ov); this._ov = null; this._m = null; this._seq++; },
+  _up: function () {
+    var m = this._m; if (!m) return;
+    var b = m.getBounds(), sz = m.getSize(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.min(Math.round(sz.x * dpr), 4000), h = Math.min(Math.round(sz.y * dpr), 4000);
+    var sw = L.CRS.EPSG3857.project(b.getSouthWest()), ne = L.CRS.EPSG3857.project(b.getNorthEast());
+    var src = this._url + '/export?bbox=' + [sw.x, sw.y, ne.x, ne.y].map(function (v) { return v.toFixed(2); }).join(',') +
+      '&bboxSR=102100&imageSR=102100&size=' + w + ',' + h + '&dpi=' + Math.round(96 * dpr) +
+      '&format=png32&transparent=true&layers=show:' + this._ids.join(',') + '&f=image';
+    var seq = ++this._seq, self = this, img = new Image();
+    img.onload = function () {
+      if (seq !== self._seq || !self._m) return;
+      var ov = L.imageOverlay(img, b, { pane: 'catastro', interactive: false }).addTo(self._m), old = self._ov;
+      self._ov = ov; if (old) setTimeout(function () { if (self._m) self._m.removeLayer(old); else old.remove(); }, 80);
+      self.fire('ok');
+    };
+    img.onerror = function () { if (seq === self._seq) self.fire('fail'); };
+    img.src = src;
+  }
+});
+function catLayersVisibility() {
+  var on = settings.catastro && map.getZoom() >= Z_SHOW;
+  CAT_GROUPS.forEach(function (g) {
+    if (!g.layer) return;
+    if (on && !map.hasLayer(g.layer)) g.layer.addTo(map);
+    if (!on && map.hasLayer(g.layer)) map.removeLayer(g.layer);
+  });
+}
+function startCatastro() { CAT_GROUPS.forEach(function (g) { if (g.state === 'idle' || g.state === 'fail') detectGroup(g); }); }
+function catReady() { return settings.catastro && CAT_GROUPS.some(function (g) { return g.state === 'ok'; }); }
+function identifyCat(ll) {
+  var b = map.getBounds(), s = map.getSize();
+  var jobs = CAT_GROUPS.filter(function (g) { return g.state === 'ok'; }).map(function (g) {
+    var url = g.url + '/identify?f=json&geometry=' + ll.lng + ',' + ll.lat + '&geometryType=esriGeometryPoint&sr=4326' +
+      '&layers=all:' + g.lotIds.concat(g.mzIds).join(',') + '&tolerance=2&mapExtent=' + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(',') +
+      '&imageDisplay=' + s.x + ',' + s.y + ',96&returnGeometry=true&geometryPrecision=7';
+    return arcJSON(url, 15000).then(function (j) {
+      return (j.results || []).map(function (r) { r._kind = g.lotIds.indexOf(r.layerId) >= 0 ? 'lot' : 'mz'; r._group = g; return r; });
+    }).catch(function () { return []; });
+  });
+  return Promise.all(jobs).then(function (a) { return [].concat.apply([], a).sort(function (x, y) { return (x._kind === 'lot' ? 0 : 1) - (y._kind === 'lot' ? 0 : 1); }); });
+}
+var HIDE_F = /^(objectid|fid|shape|shape[._]?(area|len|length|leng)|st_area|st_length|globalid|gdb_|created_|last_edited|rotation|ruleid)/i;
+function goodVal(v) { return v != null && String(v).trim() !== '' && !/^(null|<null>|0000|-1)$/i.test(String(v).trim()); }
+function pickAttr(a, reMain, reCode) {
+  var k;
+  for (k in a) if (reMain.test(k) && !/cod|id_|^id|ubig|sector|area/i.test(k) && goodVal(a[k])) return a[k];
+  for (k in a) if ((reCode || reMain).test(k) && goodVal(a[k])) return a[k];
+  return null;
+}
+function catTitle(r) {
+  var a = r.attributes || {};
+  var mz = pickAttr(a, /mz|manz/i), lt = r._kind === 'lot' ? pickAttr(a, /lote|^lt$|^lt_|_lt$|nro_?lt|num_?lt/i) : null;
+  if (mz != null && lt != null) return 'Mz. ' + mz + ' · Lt. ' + lt;
+  if (lt != null) return 'Lote ' + lt;
+  if (mz != null) return 'Manzana ' + mz;
+  return r.value && goodVal(r.value) ? (r._kind === 'lot' ? 'Lote ' : 'Manzana ') + r.value : (r._kind === 'lot' ? 'Lote' : 'Manzana');
+}
+function catPlace(a) {
+  for (var k in a) if (/pueblo|urban|habil|nom_?pue|asent|aahh|sector_?nom|nombre/i.test(k) && goodVal(a[k]) && isNaN(+a[k])) return a[k];
+  return '';
+}
+function ringsToLL(geom) { return (geom && geom.rings || []).map(function (r) { return r.map(function (c) { return [c[1], c[0]]; }); }); }
+
+/* ---------- hoja de información (tocar el mapa) ---------- */
+var info = null, tapSeq = 0;
+function hitBlock(ll) {
+  for (var i = 0; i < osm.blocks.length; i++) {
+    var b = osm.blocks[i], bb = b.bb;
+    if (ll.lat < bb[0] || ll.lat > bb[2] || ll.lng < bb[1] || ll.lng > bb[3]) continue;
+    if (C.pointInRingLL(ll.lat, ll.lng, b.ring)) return b;
+  }
+  return null;
+}
+function hitLot(ll) {
+  var best = null;
+  for (var i = 0; i < osm.lots.length; i++) {
+    var l = osm.lots[i], bb = l.bb;
+    if (ll.lat < bb[0] || ll.lat > bb[2] || ll.lng < bb[1] || ll.lng > bb[3]) continue;
+    if (C.pointInRingLL(ll.lat, ll.lng, l.ring) && (!best || l.area < best.area)) best = l;
+  }
+  return best;
+}
+function lotsInBlock(b) {
+  var n = 0; osm.lots.forEach(function (l) { if (C.pointInRingLL(l.center[0], l.center[1], b.ring)) n++; }); return n;
+}
+var revCache = new Map();
+function reverse(ll) {
+  var k = ll.lat.toFixed(5) + ',' + ll.lng.toFixed(5);
+  if (!revCache.has(k)) revCache.set(k, fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=es&lat=' + ll.lat + '&lon=' + ll.lng)
+    .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }));
+  return revCache.get(k);
+}
+function fmtAddr(j) {
+  var a = (j && j.address) || {}, seen = {};
+  var l1 = [a.road || a.pedestrian || a.footway || a.path, a.house_number].filter(Boolean).join(' ');
+  var l2 = [a.neighbourhood || a.residential || a.quarter || a.hamlet, a.suburb, a.city_district, a.city || a.town || a.village]
+    .filter(function (x) { if (!x || seen[x]) return false; seen[x] = 1; return true; }).join(', ');
+  return [l1, l2].filter(Boolean).join(' — ');
+}
+function kv(rows) { return '<dl class="kv">' + rows.filter(function (r) { return r && goodVal(r[1]); }).map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? r[1] : esc(r[1])) + '</dd>'; }).join('') + '</dl>'; }
+var BTYPES = { house: 'Casa', residential: 'Residencial', apartments: 'Departamentos', commercial: 'Comercial', retail: 'Comercio', school: 'Colegio', church: 'Iglesia', industrial: 'Industrial', warehouse: 'Almacén', office: 'Oficinas', hospital: 'Hospital', university: 'Universidad', garage: 'Cochera', yes: '' };
+function renderInfo() {
+  var s = info; if (!s) return;
+  var title = s.title, badge = s.badge, h = '';
+  var cat = Array.isArray(s.cat) ? s.cat : [];
+  var catLot = cat.filter(function (r) { return r._kind === 'lot'; })[0], catMz = cat.filter(function (r) { return r._kind === 'mz'; })[0];
+  var headCat = !title && (catLot || catMz);
+  if (!title) {
+    if (catLot || catMz) { title = catTitle(catLot || catMz); badge = 'Catastro oficial · COFOPRI'; }
+    else if (s.lot) { title = 'Lote / construcción'; badge = 'OpenStreetMap'; }
+    else if (s.blk) { title = 'Manzana'; badge = 'Calculada con OpenStreetMap'; }
+    else { title = 'Punto seleccionado'; badge = 'Ubicación'; }
+  }
+  h += '<div class="sheet-top"><div><div class="grab"></div><span class="badge">' + esc(badge) + '</span></div>' +
+    '<button class="xbtn" data-close="sheet" aria-label="Cerrar"><svg viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>';
+  h += '<h2>' + esc(title) + '</h2>';
+  h += '<div class="sub">' + (s.addr === undefined ? 'Buscando dirección…' : esc(fmtAddr(s.addr) || 'Dirección no disponible')) + '</div>';
+
+  if (s.cat === 'loading') h += '<div class="sec"><span class="badge">Catastro oficial</span><div class="note"><span class="spin" style="display:inline-block;vertical-align:-2px"></span> Consultando COFOPRI…</div></div>';
+  if (Array.isArray(s.cat) && cat.length) {
+    [catLot, catMz].filter(Boolean).forEach(function (r) {
+      var a = r.attributes || {};
+      var rows = Object.keys(a).filter(function (k) { return !HIDE_F.test(k) && goodVal(a[k]); }).map(function (k) { return [k.replace(/_/g, ' '), a[k]]; });
+      var place = catPlace(a);
+      h += '<div class="sec"><span class="badge">' + (r._kind === 'lot' ? 'Lote oficial' : 'Manzana oficial') + ' · ' + esc(r._group.label) + '</span>' +
+        (r === headCat ? '' : '<div class="big">' + esc(catTitle(r)) + '</div>') + (place ? '<div class="sub">' + esc(place) + '</div>' : '') +
+        kv(rows.slice(0, 6)) + (rows.length > 6 ? '<details><summary>Ver todos los datos (' + rows.length + ')</summary>' + kv(rows.slice(6)) + '</details>' : '') + '</div>';
+    });
+  } else if (Array.isArray(s.cat) && s.catOn) {
+    h += '<div class="sec"><span class="badge">Catastro oficial</span><p class="note">COFOPRI no tiene lote ni manzana publicados en este punto. Abajo ves los datos calculados con OpenStreetMap.</p></div>';
+  }
+  if (s.lot) {
+    var t = s.lot.tags, adr = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
+    h += '<div class="sec"><span class="badge">Lote / construcción (OSM)</span>' + kv([
+      ['Área', fmtArea(s.lot.area)], ['Perímetro', fmtLen(s.lot.perimeter)], ['Dirección', adr], ['Nombre', t.name],
+      ['Tipo', BTYPES[t.building] != null ? BTYPES[t.building] : t.building], ['Pisos', t['building:levels']]]) + '</div>';
+  }
+  if (s.blk) {
+    var b = s.blk, nl = osm.lots.length ? lotsInBlock(b) : null;
+    var st = b.streets.slice(0, 6).map(function (x) { return esc(x.name) + ' <span style="color:var(--muted)">(' + fmtLen(x.len) + ')</span>'; }).join('<br>');
+    h += '<div class="sec"><span class="badge">Manzana (calculada)</span>' + kv([
+      ['Área aprox.', fmtArea(b.area)], ['Perímetro', fmtLen(b.perimeter)], ['Calles', st || 'Sin nombre en OSM', true],
+      ['Construcciones', nl != null ? NF0.format(nl) + ' mapeadas en OSM' : null]]) + '</div>';
+  }
+  h += '<div class="sec"><span class="badge">Coordenadas</span>' + kv([['Lat, Lng', fmtLL(s.ll)], ['UTM WGS84', fmtUTM(s.ll)]]) + '</div>';
+  h += '<div class="acts"><button class="btn pri" data-act="copy">Copiar coordenadas</button><button class="btn" data-act="gmaps">Cómo llegar</button><button class="btn" data-act="share">Compartir</button></div>';
+  if (s.blk || s.lot) h += '<p class="note">Medidas aproximadas, calculadas con OpenStreetMap. No reemplazan un plano catastral oficial.</p>';
+  var sh = $('#sheet'); sh.innerHTML = h; sh.hidden = false; document.body.classList.add('sheet-open');
+}
+function onTap(ll, opts) {
+  opts = opts || {};
+  var seq = ++tapSeq;
+  closePanel(); hideResults();
+  gSel.clearLayers(); gPin.clearLayers();
+  var lot = settings.lots && map.getZoom() >= Z_LOTS - 0.5 ? hitLot(ll) : null, blk = settings.blocks ? hitBlock(ll) : null;
+  var catOn = catReady() && map.getZoom() >= Z_SHOW;
+  info = { ll: ll, lot: lot, blk: blk, cat: catOn ? 'loading' : null, catOn: catOn, addr: undefined, title: opts.title, badge: opts.badge };
+  var s = sty();
+  if (blk) L.polygon(blk.ring, s.sel).addTo(gSel);
+  if (lot) L.polygon(lot.ring, Object.assign({}, s.sel, { weight: 3 })).addTo(gSel);
+  L.marker(ll, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'pin', iconSize: [0, 0], html: '<i></i>' }) }).addTo(gPin);
+  renderInfo(); keepVisible(ll);
+  reverse(ll).then(function (j) { if (seq === tapSeq) { info.addr = j; renderInfo(); } });
+  if (catOn) identifyCat(ll).then(function (res) {
+    if (seq !== tapSeq) return;
+    info.cat = res; renderInfo();
+    var r = res.filter(function (x) { return x._kind === 'lot'; })[0] || res[0];
+    if (r && r.geometry) ringsToLL(r.geometry).forEach(function (rg) { L.polygon(rg, sty().selCat).addTo(gSel); });
+  });
+}
+function keepVisible(ll) {
+  var sh = $('#sheet'); if (sh.hidden) return;
+  var p = map.latLngToContainerPoint(ll), visH = window.innerHeight - sh.offsetHeight - 16, top = 90;
+  if (p.y > visH - 20 || p.y < top) map.panBy([0, p.y - Math.max(top + 40, visH * 0.55)]);
+}
+function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('sheet-open'); gSel.clearLayers(); gPin.clearLayers(); info = null; tapSeq++; }
+function copyText(t) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t).then(function () { toast('Copiado: ' + t); }, function () { fallbackCopy(t); });
+  fallbackCopy(t);
+}
+function fallbackCopy(t) {
+  var ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); toast('Copiado: ' + t); } catch (e) { toast(t, 6000); } ta.remove();
+}
+function gmapsUrl(ll) { return 'https://www.google.com/maps/search/?api=1&query=' + ll.lat.toFixed(6) + ',' + ll.lng.toFixed(6); }
+$('#sheet').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-act]'); if (!b || !info) return;
+  var ll = info.ll, txt = ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6);
+  if (b.dataset.act === 'copy') copyText(txt);
+  if (b.dataset.act === 'gmaps') window.open(gmapsUrl(ll), '_blank', 'noopener');
+  if (b.dataset.act === 'share') {
+    var web = /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#19/' + ll.lat.toFixed(6) + '/' + ll.lng.toFixed(6) : gmapsUrl(ll);
+    var title = ($('#sheet h2') || {}).textContent || 'Ubicación';
+    if (navigator.share) navigator.share({ title: title, text: title + ' — ' + txt, url: web }).catch(function () { });
+    else copyText(web);
+  }
+});
+document.addEventListener('click', function (e) {
+  var c = e.target.closest('[data-close]'); if (!c) return;
+  if (c.dataset.close === 'sheet') closeSheet(); else closePanel();
+});
+
+/* ---------- panel de capas ---------- */
+var LAYER_ROWS = [
+  ['blocks', 'Manzanas', 'Calculadas con las calles de OpenStreetMap. Tócala para ver área, perímetro y calles.'],
+  ['lots', 'Lotes y construcciones', 'Huellas de construcciones mapeadas en OpenStreetMap (zoom 17+).'],
+  ['nums', 'Numeración de casas', 'Números de puerta registrados en OpenStreetMap (zoom 18+).'],
+  ['labels', 'Área sobre cada manzana', 'Muestra los m² aproximados (zoom 18+).'],
+  ['catastro', 'Catastro oficial COFOPRI', 'Letra de manzana y número de lote oficiales, donde COFOPRI los publicó.']
+];
+function renderPanel() {
+  var h = LAYER_ROWS.map(function (r) {
+    var extra = '';
+    if (r[0] === 'catastro' && settings.catastro) extra = CAT_GROUPS.map(function (g) {
+      var cls = g.state === 'ok' ? 'ok' : g.state === 'fail' ? 'err' : '';
+      return '<span class="st ' + cls + '">' + esc(g.label) + ': ' + esc(g.msg || '—') + '</span>';
+    }).join('') + (CAT_GROUPS.some(function (g) { return g.state === 'fail'; }) ? '<button class="btn" id="catRetry" style="margin-top:8px">Reintentar COFOPRI</button>' : '');
+    return '<div class="row"><div class="t"><b>' + esc(r[1]) + '</b><small>' + esc(r[2]) + '</small>' + extra + '</div>' +
+      '<label class="sw"><input type="checkbox" data-set="' + r[0] + '"' + (settings[r[0]] ? ' checked' : '') + ' aria-label="' + esc(r[1]) + '"><i></i></label></div>';
+  }).join('');
+  $('#layerRows').innerHTML = h;
+  var cr = $('#catRetry'); if (cr) cr.onclick = function () { CAT_GROUPS.forEach(function (g) { if (g.state === 'fail') detectGroup(g); }); };
+}
+$('#layerRows').addEventListener('change', function (e) {
+  var k = e.target.dataset.set; if (!k) return;
+  settings[k] = e.target.checked; saveSettings();
+  if (k === 'blocks') { drawBlocks(); if (settings.blocks) roads.load(); }
+  if (k === 'lots') { drawLots(); if (settings.lots) lotsL.load(); }
+  if (k === 'nums' || k === 'labels') drawLabels();
+  if (k === 'catastro') { if (settings.catastro) startCatastro(); catLayersVisibility(); }
+  visibility(); renderPanel(); status(true);
+});
+function openPanel() { renderPanel(); $('#panel').hidden = false; document.body.classList.add('sheet-open'); }
+function closePanel() { if ($('#panel').hidden) return; $('#panel').hidden = true; if ($('#sheet').hidden) document.body.classList.remove('sheet-open'); }
+$('#layersBtn').onclick = openPanel;
+$('#menuBtn').onclick = function () { $('#panel').hidden ? openPanel() : closePanel(); };
+$('#reloadBtn').onclick = function () { roads.reset(); lotsL.reset(); revCache.clear(); closePanel(); refresh(); startCatastro(); };
+document.querySelectorAll('[data-base]').forEach(function (b) { b.onclick = function () { setBase(b.dataset.base); }; });
+
+/* ---------- búsqueda ---------- */
+function hideResults() { $('#results').hidden = true; }
+function showResults(h) { var r = $('#results'); r.innerHTML = h; r.hidden = false; }
+function goTo(lat, lng, z, title) {
+  closeSheet(); hideResults();
+  map.setView([lat, lng], z);
+  setTimeout(function () { onTap(L.latLng(lat, lng), { title: title, badge: 'Resultado de búsqueda' }); }, 50);
+}
+$('#searchForm').addEventListener('submit', function (e) {
+  e.preventDefault();
+  var q = $('#q').value.trim(); if (!q) return;
+  $('#q').blur();
+  var c = C.parseCoords(q);
+  if (c) return goTo(c.lat, c.lng, 19, fmtLL(L.latLng(c.lat, c.lng)));
+  showResults('<div class="res-msg"><span class="spin" style="display:inline-block;vertical-align:-2px"></span> Buscando…</div>');
+  var b = map.getBounds();
+  fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=pe&accept-language=es&q=' + encodeURIComponent(q) +
+    '&viewbox=' + [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map(function (v) { return v.toFixed(5); }).join(','))
+    .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+    .then(function (list) {
+      if (!list.length) return showResults('<div class="res-msg">Sin resultados. Prueba con “calle, distrito”, un lugar conocido o coordenadas (ej. -12.0735, -76.9452).</div>');
+      showResults(list.map(function (it, i) {
+        var main = it.name || (it.display_name || '').split(',')[0];
+        var rest = (it.display_name || '').split(',').slice(1, 4).join(',').trim();
+        return '<button class="res" data-i="' + i + '"><b>' + esc(main) + '</b><span>' + esc(rest) + '</span></button>';
+      }).join(''));
+      $('#results').onclick = function (ev) {
+        var btn = ev.target.closest('.res'); if (!btn) return;
+        var it = list[+btn.dataset.i], bb = (it.boundingbox || []).map(Number);
+        var big = bb.length === 4 && (bb[1] - bb[0] > 0.004 || bb[3] - bb[2] > 0.004);
+        if (big) { closeSheet(); hideResults(); map.fitBounds([[bb[0], bb[2]], [bb[1], bb[3]]], { maxZoom: 17 }); }
+        else goTo(+it.lat, +it.lon, 19, it.name || (it.display_name || '').split(',')[0]);
+      };
+    })
+    .catch(function () { showResults('<div class="res-msg">No se pudo buscar. Revisa tu conexión.</div>'); });
+});
+$('#q').addEventListener('input', function () { if (!this.value) hideResults(); });
+
+/* ---------- mi ubicación ---------- */
+var gMe = L.layerGroup().addTo(map);
+$('#locateBtn').onclick = function () {
+  var btn = this;
+  if (!navigator.geolocation) return toast('Este navegador no permite obtener la ubicación.');
+  btn.classList.add('busy');
+  navigator.geolocation.getCurrentPosition(function (p) {
+    btn.classList.remove('busy');
+    var ll = L.latLng(p.coords.latitude, p.coords.longitude);
+    gMe.clearLayers();
+    L.circle(ll, { radius: p.coords.accuracy, color: '#2b7de9', weight: 1, fillOpacity: 0.12, interactive: false, renderer: rSel }).addTo(gMe);
+    L.marker(ll, { pane: 'labels', interactive: false, icon: L.divIcon({ className: 'pin me', iconSize: [0, 0], html: '<i></i>' }) }).addTo(gMe);
+    map.setView(ll, Math.max(map.getZoom(), 18));
+  }, function (err) {
+    btn.classList.remove('busy');
+    if (!window.isSecureContext) toast('Tu ubicación solo funciona si abres el mapa desde un enlace https (tu página web), no como archivo descargado.', 7000);
+    else if (err.code === 1) toast('Permite el acceso a tu ubicación en el navegador (candado junto a la dirección → Permisos → Ubicación).', 6000);
+    else toast(err.code === 3 ? 'Se agotó el tiempo para obtener tu ubicación. Intenta de nuevo.' : 'No se pudo obtener tu ubicación. Activa el GPS.', 5000);
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 });
+};
+
+/* ---------- medir distancia y área ---------- */
+var meas = { on: false, pts: [], g: L.layerGroup() };
+function measRender() {
+  meas.g.clearLayers();
+  var p = meas.pts, d = 0;
+  for (var i = 1; i < p.length; i++) d += map.distance(p[i - 1], p[i]);
+  if (p.length >= 3) L.polygon(p, { color: '#e8590c', weight: 0, fillColor: '#e8590c', fillOpacity: 0.18, renderer: rMeas, interactive: false }).addTo(meas.g);
+  if (p.length >= 2) L.polyline(p, { color: '#e8590c', weight: 3, dashArray: '8 6', renderer: rMeas, interactive: false }).addTo(meas.g);
+  p.forEach(function (ll) { L.marker(ll, { pane: 'measure', interactive: false, icon: L.divIcon({ className: 'mdot', iconSize: [0, 0], html: '<i></i>' }) }).addTo(meas.g); });
+  var t;
+  if (!p.length) t = '<b>Toca el mapa</b><span>Marca puntos para medir distancia; con 3 o más se calcula el área.</span>';
+  else {
+    t = '<b>' + fmtLen(d) + '</b>';
+    if (p.length >= 3) {
+      var ll = p.map(function (x) { return [x.lat, x.lng]; });
+      t += '<span>Área: ' + fmtArea(C.areaLL(ll)) + ' · Perímetro: ' + fmtLen(d + map.distance(p[p.length - 1], p[0])) + '</span>';
+    } else t += '<span>' + p.length + ' punto' + (p.length > 1 ? 's' : '') + '</span>';
+  }
+  $('#mText').innerHTML = t;
+}
+function measSet(on) {
+  meas.on = on; $('#mbar').hidden = !on; $('#measureBtn').classList.toggle('on', on);
+  document.body.classList.toggle('measuring', on);
+  if (on) { closeSheet(); closePanel(); map.doubleClickZoom.disable(); meas.g.addTo(map); measRender(); }
+  else { map.doubleClickZoom.enable(); meas.pts = []; meas.g.clearLayers(); map.removeLayer(meas.g); }
+}
+$('#measureBtn').onclick = function () { measSet(!meas.on); };
+$('#mUndo').onclick = function () { meas.pts.pop(); measRender(); };
+$('#mClear').onclick = function () { meas.pts = []; measRender(); };
+$('#mDone').onclick = function () { measSet(false); };
+
+/* ---------- eventos del mapa ---------- */
+map.on('click', function (e) {
+  if (meas.on) { meas.pts.push(e.latlng); measRender(); return; }
+  if (!$('#results').hidden) return hideResults();
+  if (!$('#panel').hidden) return closePanel();
+  onTap(e.latlng);
+});
+map.on('contextmenu', function (e) { if (!meas.on) onTap(e.latlng); });
+var mvT;
+function refresh() { visibility(); roads.load(); lotsL.load(); drawLabels(); status(); }
+map.on('moveend', function () {
+  var c = map.getCenter(), z = map.getZoom();
+  store.set('view', { z: z, lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6) });
+  try { history.replaceState(null, '', '#' + z + '/' + c.lat.toFixed(6) + '/' + c.lng.toFixed(6)); } catch (e) { }
+  clearTimeout(mvT); mvT = setTimeout(refresh, 350);
+});
+map.on('zoomend', visibility);
+map.attributionControl.addAttribution('Manzanas y lotes: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>');
+
+setBase(settings.base);
+if (settings.catastro) startCatastro();
+refresh();
+window.__mz = { map: map, osm: osm, settings: settings, onTap: onTap, CAT_GROUPS: CAT_GROUPS };
+})();
+</script>
+</body>
+</html>
