@@ -210,6 +210,9 @@ body.lettering .bottombar,body.lettering .fabs{display:none}
   <div class="acts" style="margin-top:6px"><button class="btn pri" id="kmlBtn">Importar KML / KMZ</button></div>
   <input type="file" id="kmlFile" accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/xml,text/xml,application/zip,application/octet-stream" hidden>
   <p class="note">Los archivos que importes se guardan solo en este teléfono.</p>
+  <h3>Geodir (opcional, con tu clave)</h3>
+  <div class="assign" style="margin-top:0"><input id="gdKey" type="password" autocomplete="off" placeholder="Pega tu clave API de Geodir" style="text-transform:none"><button class="btn" id="gdSave">Guardar</button></div>
+  <p class="note" id="gdNote">Con tu clave, la búsqueda y la dirección al tocar también usan Geodir. Las primeras 3 000 consultas son gratis; después Geodir cobra. La clave se guarda solo en este teléfono.</p>
   <h3>Mis letras de manzana</h3>
   <div class="acts" style="margin-top:0"><button class="btn pri" id="letBtn">Poner letras (modo rápido)</button><button class="btn" id="letShare">Compartir mis letras</button><button class="btn" id="letImport">Importar letras</button></div>
   <p class="note" id="letCount"></p>
@@ -1124,7 +1127,7 @@ function renderInfo() {
   h += '<div class="sheet-top"><div><div class="grab"></div><span class="badge">' + esc(badge) + '</span></div>' +
     '<button class="xbtn" data-close="sheet" aria-label="Cerrar"><svg viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>';
   h += '<h2>' + esc(title) + '</h2>';
-  h += '<div class="sub">' + (s.addr === undefined ? 'Buscando dirección…' : esc(fmtAddr(s.addr) || 'Dirección no disponible')) + '</div>';
+  h += '<div class="sub">' + (s.gdAddr ? esc(s.gdAddr) + ' <span style="color:var(--acc2)">· Geodir</span>' : s.addr === undefined ? 'Buscando dirección…' : esc(fmtAddr(s.addr) || 'Dirección no disponible')) + '</div>';
 
   if (s.kml) {
     var dme = lastLoc ? fmtLen(map.distance(lastLoc, s.ll)) + ' de tu ubicación' : null;
@@ -1186,6 +1189,7 @@ function onTap(ll, opts) {
   L.marker(ll, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'pin', iconSize: [0, 0], html: '<i></i>' }) }).addTo(gPin);
   renderInfo(); keepVisible(ll);
   reverse(ll).then(function (j) { if (seq === tapSeq) { info.addr = j; renderInfo(); } });
+  if (gd.key) gdReverse(ll).then(function (t) { if (t && seq === tapSeq) { info.gdAddr = t; renderInfo(); } });
   if (catOn) identifyCat(ll).then(function (res) {
     if (seq !== tapSeq) return;
     info.cat = res; renderInfo();
@@ -1333,6 +1337,47 @@ function hitKml(ll) {
 }
 idb.get('misCapas', true).then(function (arr) { if (arr && arr.length) { kml.files = arr; kmlRebuild(); } });
 
+/* ---------- Geodir con la clave del usuario (API oficial, uso según sus condiciones) ---------- */
+var gd = { key: store.get('gdKey', '') || '', cache: store.get('gdCache', {}) || {}, used: +store.get('gdUsed', 0) || 0 };
+function gdJSON(url) {
+  var go = function () { return fetchTO(url, 15000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); };
+  return go().catch(function (e) {
+    if (window.AndroidApp && window.AndroidApp.fetchText) return nativeJSON(url, 25000);
+    throw e;
+  }).then(function (j) {
+    gd.used++; store.set('gdUsed', gd.used);
+    if (j.status && j.status !== 'OK' && j.status !== 'ZERO_RESULTS') throw new Error(j.error_message || j.status);
+    return j;
+  });
+}
+function gdCached(k, fn) {
+  if (gd.cache[k]) return Promise.resolve(gd.cache[k]);
+  return fn().then(function (v) {
+    gd.cache[k] = v; var ks = Object.keys(gd.cache); if (ks.length > 400) delete gd.cache[ks[0]];
+    store.set('gdCache', gd.cache); return v;
+  });
+}
+function gdResults(j) {
+  return (j.results || []).map(function (r) {
+    var c = r.geometry && r.geometry.coordinates, sub = '';
+    (r.address_segments || []).forEach(function (sg) { if (!sub && (sg.types || []).indexOf('sublocality') >= 0) sub = sg.name; });
+    return c ? { lat: +c.lat, lng: +c.lon, text: r.standard_address || '', sub: sub, type: (r.geometry.geocoding_type || '') } : null;
+  }).filter(Boolean);
+}
+function gdSearch(q) {
+  if (!gd.key) return Promise.resolve([]);
+  return gdCached('s:' + q.toLowerCase(), function () {
+    return gdJSON('https://apis.geodir.co/geocoding/v1/json?address=' + encodeURIComponent(q) + '&key=' + encodeURIComponent(gd.key)).then(gdResults);
+  }).catch(function (e) { console.warn('Geodir', e); return []; });
+}
+function gdReverse(ll) {
+  if (!gd.key) return Promise.resolve(null);
+  var k = 'r:' + ll.lat.toFixed(5) + ',' + ll.lng.toFixed(5);
+  return gdCached(k, function () {
+    return gdJSON('https://apis.geodir.co/geocoding/v1/json?latlon=' + ll.lat.toFixed(6) + ',' + ll.lng.toFixed(6) + '&key=' + encodeURIComponent(gd.key))
+      .then(function (j) { var r = gdResults(j)[0]; return r ? r.text + (r.sub && r.text.indexOf(r.sub) < 0 ? ' · ' + r.sub : '') : ''; });
+  }).catch(function (e) { console.warn('Geodir', e); return null; });
+}
 /* ---------- panel de capas ---------- */
 var LAYER_ROWS = [
   ['blocks', 'Manzanas', 'Calculadas con las calles de OpenStreetMap. Tócala para ver área, perímetro y calles.'],
@@ -1354,6 +1399,8 @@ function renderPanel() {
       '<label class="sw"><input type="checkbox" data-set="' + r[0] + '"' + (settings[r[0]] ? ' checked' : '') + ' aria-label="' + esc(r[1]) + '"><i></i></label></div>';
   }).join('');
   $('#layerRows').innerHTML = h;
+  $('#gdKey').value = gd.key ? gd.key : '';
+  $('#gdNote').textContent = gd.key ? 'Geodir activo con tu clave · ' + NF0.format(gd.used) + ' consultas hechas desde este teléfono (las primeras 3 000 son gratis; después Geodir cobra).' : 'Con tu clave, la búsqueda y la dirección al tocar también usan Geodir. Las primeras 3 000 consultas son gratis; después Geodir cobra. La clave se guarda solo en este teléfono.';
   $('#kmlRows').innerHTML = kml.files.map(function (f, i) {
     var n = 0; try { n = f.on ? kml.feats.filter(function (k) { return k.file === f.id && k.type === 'pt'; }).length : 0; } catch (e) { }
     return '<div class="row"><div class="t"><b>' + esc(f.name) + '</b><small>' + (f.on ? NF0.format(n) + ' puntos' : 'oculta') + '</small><button class="btn" data-kdel="' + i + '" style="margin-top:6px">Quitar</button></div>' +
@@ -1376,6 +1423,10 @@ function openPanel() { renderPanel(); $('#panel').hidden = false; document.body.
 function closePanel() { if ($('#panel').hidden) return; $('#panel').hidden = true; if ($('#sheet').hidden) document.body.classList.remove('sheet-open'); }
 $('#bottomBar').onclick = openPanel;
 $('#menuBtn').onclick = function () { $('#panel').hidden ? openPanel() : closePanel(); };
+$('#gdSave').onclick = function () {
+  gd.key = ($('#gdKey').value || '').trim(); store.set('gdKey', gd.key);
+  toast(gd.key ? 'Clave de Geodir guardada en este teléfono' : 'Clave de Geodir borrada'); renderPanel();
+};
 $('#kmlBtn').onclick = function () { $('#kmlFile').click(); };
 $('#kmlFile').onchange = function () {
   var f = this.files && this.files[0]; if (!f) return;
@@ -1411,9 +1462,11 @@ $('#searchForm').addEventListener('submit', function (e) {
   if (mzq && catReady()) return searchMzLt(mzq[1].toUpperCase(), mzq[2] ? mzq[2].toUpperCase() : null);
   showResults('<div class="res-msg"><span class="spin" style="display:inline-block;vertical-align:-2px"></span> Buscando…</div>');
   var b = map.getBounds();
+  var gdP = gdSearch(q);
   fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=pe&accept-language=es&q=' + encodeURIComponent(q) +
     '&viewbox=' + [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map(function (v) { return v.toFixed(5); }).join(','))
-    .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+    .then(function (r) { if (!r.ok) throw new Error(); return r.json(); }, function () { return []; })
+    .then(function (list) { return gdP.then(function (g) { return g.map(function (x) { return { name: x.text, display_name: x.text + (x.sub ? ', ' + x.sub : '') + ' (Geodir)', lat: x.lat, lon: x.lng }; }).concat(list); }); })
     .then(function (list) {
       if (!list.length) return showResults('<div class="res-msg">Sin resultados. Prueba con “calle, distrito”, un lugar conocido o coordenadas (ej. -12.0735, -76.9452).</div>');
       showResults(list.map(function (it, i) {

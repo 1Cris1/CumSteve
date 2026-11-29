@@ -233,7 +233,7 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** Plan C para servidores del Estado (*.gob.pe): descarga desde Java y devuelve el texto a la página. */
+        /** Plan C para servidores del Estado (*.gob.pe) y la API de Geodir: descarga desde Java y devuelve el texto a la página. */
         @JavascriptInterface
         public void fetchText(final String id, final String url) {
             new Thread(() -> {
@@ -242,7 +242,8 @@ public class MainActivity extends Activity {
                 try {
                     URL u = new URL(url);
                     boolean web = "https".equals(u.getProtocol()) || "http".equals(u.getProtocol());
-                    if (!web || !u.getHost().endsWith(".gob.pe")) throw new Exception("dirección no permitida");
+                    boolean permitido = u.getHost().endsWith(".gob.pe") || ("https".equals(u.getProtocol()) && "apis.geodir.co".equals(u.getHost()));
+                    if (!web || !permitido) throw new Exception("dirección no permitida");
                     HttpURLConnection c = (HttpURLConnection) u.openConnection();
                     c.setConnectTimeout(15000);
                     c.setReadTimeout(40000);
