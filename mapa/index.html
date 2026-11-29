@@ -688,9 +688,12 @@ function status(done) {
 var CAT_GROUPS = [
   { key: 'urb', label: 'Catastro urbano', urls: [
     'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/Catastro_PCDPI/MapServer',
-    'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/CATASTRO_URBANO/MapServer'] },
+    'http://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/Catastro_PCDPI/MapServer',
+    'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/CATASTRO_URBANO/MapServer',
+    'http://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/CATASTRO_URBANO/MapServer'] },
   { key: 'for', label: 'Formalización (AA.HH., pueblos)', urls: [          // en orden de preferencia (el primero es el más completo)
     'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/FORMALIZACION_WGS84/MapServer',
+    'http://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/FORMALIZACION_WGS84/MapServer',
     'https://geo.serfor.gob.pe/geoservicios/rest/services/Integracion/Int_IDE_COFOPRI/MapServer',
     'https://dportalgis.vivienda.gob.pe/dfdserver/rest/services/DGPPVU/COFOPRI/MapServer'] }
 ];
@@ -721,12 +724,16 @@ function nativeJSON(url, ms) {
   });
 }
 function arcJSON(url, ms) {
+  if (/^http:/.test(url)) {        // sin cifrar: el navegador lo bloquea; solo la app Android puede pedirlo
+    if (window.AndroidApp && window.AndroidApp.fetchText) return nativeJSON(url, ms + 10000);
+    return Promise.reject(new Error('http no disponible en el navegador'));
+  }
   var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, ms);
   return fetch(url, { signal: ctl.signal }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) { clearTimeout(t); if (j && j.error) throw Object.assign(new Error(j.error.message || 'error'), { arc: true }); return j; })
     .catch(function (e) {
       clearTimeout(t); if (e.arc) throw e;
-      if (window.AndroidApp && window.AndroidApp.fetchText && /^https:\/\/[^/]+\.gob\.pe\//.test(url)) return nativeJSON(url, ms + 10000).catch(function () { return jsonp(url, ms); });
+      if (window.AndroidApp && window.AndroidApp.fetchText && /^https?:\/\/[^/]+\.gob\.pe\//.test(url)) return nativeJSON(url, ms + 10000).catch(function () { return jsonp(url, ms); });
       return jsonp(url, ms);
     });
 }
@@ -748,7 +755,7 @@ function detectGroup(g) {
       if (!ids.lot.length && !ids.mz.length) throw new Error('sin capas de lotes');
       if (pr < g.prio) activateGroup(g, url, ids, pr);
     }).catch(function () { }).then(function () {
-      if (--left === 0 && g.state !== 'ok') { g.state = 'fail'; g.msg = 'Servidor no disponible ahora. Prueba más tarde.'; renderPanel(); }
+      if (--left === 0 && g.state !== 'ok') { g.state = 'fail'; g.msg = 'Ningún servidor respondió (' + g.urls.length + ' intentos). Prueba más tarde.'; renderPanel(); }
     });
   });
 }

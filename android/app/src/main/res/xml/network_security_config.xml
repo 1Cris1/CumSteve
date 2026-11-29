@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Todo por https, excepto el geoportal de COFOPRI, que a veces solo responde por http. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">geoportal.cofopri.gob.pe</domain>
+    </domain-config>
+</network-security-config>

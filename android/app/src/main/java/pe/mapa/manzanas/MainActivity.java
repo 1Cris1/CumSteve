@@ -161,7 +161,7 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** Plan C para servidores del Estado (https://*.gob.pe): descarga desde Java y devuelve el texto a la página. */
+        /** Plan C para servidores del Estado (*.gob.pe): descarga desde Java y devuelve el texto a la página. */
         @JavascriptInterface
         public void fetchText(final String id, final String url) {
             new Thread(() -> {
@@ -169,7 +169,8 @@ public class MainActivity extends Activity {
                 boolean ok = false;
                 try {
                     URL u = new URL(url);
-                    if (!"https".equals(u.getProtocol()) || !u.getHost().endsWith(".gob.pe")) throw new Exception("dirección no permitida");
+                    boolean web = "https".equals(u.getProtocol()) || "http".equals(u.getProtocol());
+                    if (!web || !u.getHost().endsWith(".gob.pe")) throw new Exception("dirección no permitida");
                     HttpURLConnection c = (HttpURLConnection) u.openConnection();
                     c.setConnectTimeout(15000);
                     c.setReadTimeout(40000);
