@@ -76,6 +76,8 @@ body.sheet-open .bottombar,body.sheet-open .fabs{display:none}
 .lbl-n.d span{color:#fff;text-shadow:0 0 2px #000,0 0 3px #000}
 .lbl-L span{color:#2b4fc6;font-size:16px;font-weight:500;background:none;padding:0;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 4px #fff}
 .lbl-pb span{color:#9b2226;font-size:15px;font-weight:600;background:none;padding:0;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 4px #fff}
+.lbl-kml span{transform:translate(-50%,-170%);color:#111;font-size:10.5px;font-weight:700;background:rgba(255,255,255,.88);padding:1px 4px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.lbl-kml.d span{color:#fff;background:rgba(0,0,0,.7)}
 .lbl-pb.d span{color:#ffb4a9;text-shadow:0 0 3px #000,0 0 4px #000}
 .lbl-L.d span{color:#ffd54a;text-shadow:0 0 3px #000,0 0 4px #000}
 .lbl-lt span{color:#1b1b1b;font-size:11px;font-weight:600;background:none;padding:0;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff}
@@ -203,6 +205,11 @@ body.lettering .bottombar,body.lettering .fabs{display:none}
   <div class="bases" id="baseGrid">
     <button data-base="mapa">Mapa</button><button data-base="claro">Clásico</button><button data-base="sat">Satélite</button><button data-base="hib">Híbrido</button>
   </div>
+  <h3>Mis capas (KML / KMZ)</h3>
+  <div id="kmlRows"></div>
+  <div class="acts" style="margin-top:6px"><button class="btn pri" id="kmlBtn">Importar KML / KMZ</button></div>
+  <input type="file" id="kmlFile" accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/xml,text/xml,application/zip,application/octet-stream" hidden>
+  <p class="note">Los archivos que importes se guardan solo en este teléfono.</p>
   <h3>Mis letras de manzana</h3>
   <div class="acts" style="margin-top:0"><button class="btn pri" id="letBtn">Poner letras (modo rápido)</button><button class="btn" id="letShare">Compartir mis letras</button><button class="btn" id="letImport">Importar letras</button></div>
   <p class="note" id="letCount"></p>
@@ -402,16 +409,16 @@ var idb = (function () {
     return p;
   }
   return {
-    get: function (k) {
+    get: function (k, keep) {
       return open().then(function (db) {
         if (!db) return null;
         return new Promise(function (res) {
-          try { var q = db.transaction('t').objectStore('t').get(k); q.onsuccess = function () { var v = q.result; res(v && Date.now() - v.t < TTL ? v.d : null); }; q.onerror = function () { res(null); }; }
+          try { var q = db.transaction('t').objectStore('t').get(k); q.onsuccess = function () { var v = q.result; res(v && (keep || Date.now() - v.t < TTL) ? v.d : null); }; q.onerror = function () { res(null); }; }
           catch (e) { res(null); }
         });
       });
     },
-    set: function (k, d) { open().then(function (db) { if (db) try { db.transaction('t', 'readwrite').objectStore('t').put({ t: Date.now(), d: d }, k); } catch (e) { } }); }
+    set: function (k, d, keep) { open().then(function (db) { if (db) try { db.transaction('t', 'readwrite').objectStore('t').put({ t: Date.now(), d: d }, k); } catch (e) { } }); }
   };
 })();
 function gunzipIfNeeded(u8) {
@@ -661,6 +668,10 @@ function drawLabels() {
     var b = hitBlock({ lat: q.lat, lng: q.lng }); if (!b || !vb.contains(b.label) || underOfficial(b.label[0], b.label[1])) return;
     gLabels.addLayer(L.marker(b.label, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'lbl lbl-L' + d, iconSize: [0, 0], html: '<span>' + esc(q.t) + '</span>' }) }));
   });
+  if (z >= 17.5) { var kn = 0; kml.feats.forEach(function (k) {
+    if (k.type !== 'pt' || kn > 300 || !vb.contains(k.ll)) return; kn++;
+    gLabels.addLayer(L.marker(k.ll, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'lbl lbl-kml' + d, iconSize: [0, 0], html: '<span>' + esc(k.name) + '</span>' }) }));
+  }); }
   catLabels(map.getBounds().pad(0.1), d).forEach(function (q) {
     gLabels.addLayer(L.marker(q[0], { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: q[1], iconSize: [0, 0], html: '<span>' + esc(q[2]) + '</span>' }) }));
   });
@@ -1115,6 +1126,11 @@ function renderInfo() {
   h += '<h2>' + esc(title) + '</h2>';
   h += '<div class="sub">' + (s.addr === undefined ? 'Buscando dirección…' : esc(fmtAddr(s.addr) || 'Dirección no disponible')) + '</div>';
 
+  if (s.kml) {
+    var dme = lastLoc ? fmtLen(map.distance(lastLoc, s.ll)) + ' de tu ubicación' : null;
+    h += '<div class="sec"><span class="badge">' + esc(kmlFileName(s.kml.file) || 'Mi capa') + '</span>' + kv([['Nombre', s.kml.name], ['Carpeta', s.kml.folder], ['Distancia', dme],
+      ['Descripción', s.kml.desc ? esc(s.kml.desc).replace(/\n/g, '<br>') : null, true]]) + '</div>';
+  }
   if (s.cat === 'loading') h += '<div class="sec"><span class="badge">Catastro oficial</span><div class="note"><span class="spin" style="display:inline-block;vertical-align:-2px"></span> Consultando COFOPRI…</div></div>';
   if (Array.isArray(s.cat) && cat.length) {
     [catLot, catMz].filter(Boolean).forEach(function (r) {
@@ -1159,7 +1175,7 @@ function onTap(ll, opts) {
   gSel.clearLayers(); gPin.clearLayers();
   var lot = (settings.lots || settings.bld) && map.getZoom() >= Z_LOTS - 0.5 ? hitLot(ll) : null, blk = settings.blocks ? hitBlock(ll) : null;
   var local = settings.catastro ? hitCat(ll) : [], catOn = !local.length && catReady() && map.getZoom() >= Z_SHOW;
-  info = { ll: ll, lot: lot, blk: blk, cat: local.length ? local : catOn ? 'loading' : null, catOn: catOn || !!local.length, addr: undefined, title: opts.title, badge: opts.badge };
+  info = { kml: opts.kml || null, ll: ll, lot: lot, blk: blk, cat: local.length ? local : catOn ? 'loading' : null, catOn: catOn || !!local.length, addr: undefined, title: opts.title, badge: opts.badge };
   var s = sty();
   if (blk) L.polygon([blk.ring].concat(blk.holes || []), s.sel).addTo(gSel);
   if (lot) L.polygon(lot.ring, Object.assign({}, s.sel, { weight: 3 })).addTo(gSel);
@@ -1217,6 +1233,106 @@ document.addEventListener('click', function (e) {
   if (c.dataset.close === 'sheet') closeSheet(); else closePanel();
 });
 
+/* ---------- MIS CAPAS: archivos KML / KMZ (por ejemplo, cajas NAP). Se guardan SOLO en este teléfono. ---------- */
+var kml = { files: [], feats: [], group: L.layerGroup().addTo(map) };
+var pKml = map.createPane('kml'); pKml.style.zIndex = 445;
+var rKml = L.canvas({ pane: 'kml', padding: 0.3 });
+function kmlColor(c, def) {
+  c = String(c || '').trim().replace(/^#/, '');
+  if (!/^[0-9a-f]{8}$/i.test(c)) return def;
+  return '#' + c.slice(6, 8) + c.slice(4, 6) + c.slice(2, 4);          // KML: aabbggrr
+}
+function kmlText(el, tag) { for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (c.localName === tag) return c.textContent.trim(); return ''; }
+function kmlCoords(t) {
+  return String(t || '').trim().split(/\s+/).map(function (p) { var a = p.split(',').map(Number); return [a[1], a[0]]; })
+    .filter(function (q) { return isFinite(q[0]) && isFinite(q[1]) && Math.abs(q[0]) <= 90; });
+}
+function kmlStyle(el) {
+  var s = {}, ic = el.getElementsByTagName('IconStyle')[0], ls = el.getElementsByTagName('LineStyle')[0], ps = el.getElementsByTagName('PolyStyle')[0];
+  if (ic) s.icon = kmlColor(kmlText(ic, 'color'), null);
+  if (ls) { s.line = kmlColor(kmlText(ls, 'color'), null); s.width = parseFloat(kmlText(ls, 'width')) || null; }
+  if (ps) s.fill = kmlColor(kmlText(ps, 'color'), null);
+  return s;
+}
+function parseKML(text, fid) {
+  var doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('el archivo no es un KML válido');
+  var styles = {}, out = [];
+  Array.prototype.forEach.call(doc.getElementsByTagName('Style'), function (st) { if (st.getAttribute('id')) styles['#' + st.getAttribute('id')] = kmlStyle(st); });
+  Array.prototype.forEach.call(doc.getElementsByTagName('StyleMap'), function (sm) {
+    var id = sm.getAttribute('id'); if (!id) return;
+    Array.prototype.forEach.call(sm.getElementsByTagName('Pair'), function (pr) { if (kmlText(pr, 'key') === 'normal') styles['#' + id] = styles[kmlText(pr, 'styleUrl')] || {}; });
+  });
+  Array.prototype.forEach.call(doc.getElementsByTagName('Placemark'), function (pm) {
+    var name = kmlText(pm, 'name'), desc = kmlText(pm, 'description'), st = {}, inline = null;
+    for (var c = pm.firstElementChild; c; c = c.nextElementSibling) if (c.localName === 'Style') inline = c;
+    st = inline ? kmlStyle(inline) : (styles[kmlText(pm, 'styleUrl')] || {});
+    var folder = [], p = pm.parentNode; while (p && p.localName) { if (p.localName === 'Folder') folder.unshift(kmlText(p, 'name')); p = p.parentNode; }
+    desc = desc.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').trim();
+    var base = { name: name, desc: desc, folder: folder.join(' / '), file: fid };
+    Array.prototype.forEach.call(pm.getElementsByTagName('Point'), function (g) { var q = kmlCoords(kmlText(g, 'coordinates'))[0]; if (q) out.push(Object.assign({ type: 'pt', ll: q, color: st.icon || '#ff6d00' }, base)); });
+    Array.prototype.forEach.call(pm.getElementsByTagName('LineString'), function (g) { var q = kmlCoords(kmlText(g, 'coordinates')); if (q.length > 1) out.push(Object.assign({ type: 'ln', lls: q, color: st.line || '#ff6d00', width: st.width }, base)); });
+    Array.prototype.forEach.call(pm.getElementsByTagName('Polygon'), function (g) {
+      var ob = g.getElementsByTagName('outerBoundaryIs')[0], lr = ob && ob.getElementsByTagName('coordinates')[0];
+      var q = lr ? kmlCoords(lr.textContent) : []; if (q.length > 2) out.push(Object.assign({ type: 'pg', lls: q, color: st.line || '#ff6d00', fill: st.fill || st.line || '#ff6d00' }, base));
+    });
+  });
+  return out;
+}
+function unzipKml(u8) {
+  var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), eocd = -1, td = new TextDecoder();
+  for (var i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return Promise.reject(new Error('KMZ dañado'));
+  var n = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true), best = null;
+  for (var k = 0; k < n && dv.getUint32(off, true) === 0x02014b50; k++) {
+    var nl = dv.getUint16(off + 28, true), name = td.decode(u8.subarray(off + 46, off + 46 + nl));
+    if (/\.kml$/i.test(name) && (!best || /(^|\/)doc\.kml$/i.test(name))) best = { m: dv.getUint16(off + 10, true), cs: dv.getUint32(off + 20, true), lh: dv.getUint32(off + 42, true) };
+    off += 46 + nl + dv.getUint16(off + 30, true) + dv.getUint16(off + 32, true);
+  }
+  if (!best) return Promise.reject(new Error('el KMZ no trae ningún KML'));
+  var ds = best.lh + 30 + dv.getUint16(best.lh + 26, true) + dv.getUint16(best.lh + 28, true), data = u8.subarray(ds, ds + best.cs);
+  if (best.m === 0) return Promise.resolve(td.decode(data));
+  if (best.m === 8 && window.DecompressionStream) return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  return Promise.reject(new Error('compresión del KMZ no soportada'));
+}
+function kmlRebuild() {
+  kml.feats = [];
+  kml.files.forEach(function (f) { if (!f.on) return; try { kml.feats = kml.feats.concat(parseKML(f.text, f.id)); } catch (e) { console.warn(e); } });
+  kml.group.clearLayers();
+  kml.feats.forEach(function (k) {
+    if (k.type === 'pt') kml.group.addLayer(L.circleMarker(k.ll, { radius: 6.5, color: '#1b1b1b', weight: 1.5, fillColor: k.color, fillOpacity: 1, renderer: rKml, interactive: false }));
+    else if (k.type === 'ln') kml.group.addLayer(L.polyline(k.lls, { color: k.color, weight: Math.min(6, Math.max(2, (k.width || 3) * 0.7)), opacity: 0.9, renderer: rKml, interactive: false }));
+    else kml.group.addLayer(L.polygon(k.lls, { color: k.color, weight: 2, fillColor: k.fill, fillOpacity: 0.2, renderer: rKml, interactive: false }));
+  });
+  drawLabels();
+}
+function kmlSave() { idb.set('misCapas', kml.files.map(function (f) { return { id: f.id, name: f.name, text: f.text, on: f.on }; }), true); }
+function kmlFileName(id) { var f = kml.files.filter(function (x) { return x.id === id; })[0]; return f ? f.name : ''; }
+function importKmlBytes(name, u8) {
+  var isZip = u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b;
+  return (isZip ? unzipKml(u8) : Promise.resolve(new TextDecoder().decode(u8))).then(function (text) {
+    var test = parseKML(text, 'x'), pts = test.filter(function (k) { return k.type === 'pt'; });
+    if (!test.length) throw new Error('el archivo no trae puntos ni líneas');
+    var f = { id: 'k' + Date.now().toString(36), name: String(name || 'capa').replace(/\.(kml|kmz)$/i, ''), text: text, on: true };
+    kml.files.push(f); kmlSave(); kmlRebuild(); renderPanel();
+    toast(pts.length + ' puntos y ' + (test.length - pts.length) + ' líneas importados de "' + f.name + '"', 5000);
+    // encuadre en la zona principal (sin puntos sueltos lejanos)
+    var la = test.map(function (k) { return (k.ll || k.lls[0])[0]; }).sort(function (a, b) { return a - b; }), lo = test.map(function (k) { return (k.ll || k.lls[0])[1]; }).sort(function (a, b) { return a - b; });
+    var q = function (a, p) { return a[Math.min(a.length - 1, Math.floor(a.length * p))]; };
+    map.fitBounds([[q(la, 0.05), q(lo, 0.05)], [q(la, 0.95), q(lo, 0.95)]], { maxZoom: 17, padding: [30, 30] });
+  }).catch(function (e) { toast('No se pudo importar: ' + errText(e), 6000); });
+}
+window.__mzImportB64 = function (name, b64) {
+  try { var bin = atob(b64), u8 = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); importKmlBytes(name, u8); }
+  catch (e) { toast('No se pudo leer el archivo'); }
+};
+function hitKml(ll) {
+  var p = map.latLngToContainerPoint(ll), best = null, bd = 20;
+  kml.feats.forEach(function (k) { if (k.type !== 'pt') return; var q = map.latLngToContainerPoint(k.ll), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = k; } });
+  return best;
+}
+idb.get('misCapas', true).then(function (arr) { if (arr && arr.length) { kml.files = arr; kmlRebuild(); } });
+
 /* ---------- panel de capas ---------- */
 var LAYER_ROWS = [
   ['blocks', 'Manzanas', 'Calculadas con las calles de OpenStreetMap. Tócala para ver área, perímetro y calles.'],
@@ -1238,6 +1354,11 @@ function renderPanel() {
       '<label class="sw"><input type="checkbox" data-set="' + r[0] + '"' + (settings[r[0]] ? ' checked' : '') + ' aria-label="' + esc(r[1]) + '"><i></i></label></div>';
   }).join('');
   $('#layerRows').innerHTML = h;
+  $('#kmlRows').innerHTML = kml.files.map(function (f, i) {
+    var n = 0; try { n = f.on ? kml.feats.filter(function (k) { return k.file === f.id && k.type === 'pt'; }).length : 0; } catch (e) { }
+    return '<div class="row"><div class="t"><b>' + esc(f.name) + '</b><small>' + (f.on ? NF0.format(n) + ' puntos' : 'oculta') + '</small><button class="btn" data-kdel="' + i + '" style="margin-top:6px">Quitar</button></div>' +
+      '<label class="sw"><input type="checkbox" data-kon="' + i + '"' + (f.on ? ' checked' : '') + ' aria-label="' + esc(f.name) + '"><i></i></label></div>';
+  }).join('');
   $('#letCount').textContent = myLetters.length ? 'Tienes ' + myLetters.length + ' letras puestas en este teléfono.' : 'Las letras que pongas se guardan en este teléfono.';
   var er = Object.keys(diag.errs).map(function (k) { return k + ': ' + diag.errs[k]; }).join(' · ');
   $('#osmDiag').textContent = (diag.src ? 'Datos de calles: ' + diag.src + ' · ' + diag.net + ' zonas descargadas' + (diag.net ? ' (última en ' + NF1.format(diag.ms / 1000) + ' s)' : '') + ', ' + diag.cached + ' desde la memoria del teléfono' + (diag.calc != null ? ' · cálculo ' + diag.calc + ' ms' : '') + (diag.ovt ? ' · lotes Overture ' + (OVT.rel || '') + ' en ' + diag.ovt + ' zonas' : '') + '.' : 'Datos de calles: aún sin descargar.') + (er ? ' Errores: ' + er : '');
@@ -1255,6 +1376,14 @@ function openPanel() { renderPanel(); $('#panel').hidden = false; document.body.
 function closePanel() { if ($('#panel').hidden) return; $('#panel').hidden = true; if ($('#sheet').hidden) document.body.classList.remove('sheet-open'); }
 $('#bottomBar').onclick = openPanel;
 $('#menuBtn').onclick = function () { $('#panel').hidden ? openPanel() : closePanel(); };
+$('#kmlBtn').onclick = function () { $('#kmlFile').click(); };
+$('#kmlFile').onchange = function () {
+  var f = this.files && this.files[0]; if (!f) return;
+  f.arrayBuffer().then(function (b) { importKmlBytes(f.name, new Uint8Array(b)); });
+  this.value = '';
+};
+$('#kmlRows').addEventListener('change', function (e) { var i = e.target.dataset.kon; if (i == null) return; kml.files[+i].on = e.target.checked; kmlSave(); kmlRebuild(); renderPanel(); });
+$('#kmlRows').addEventListener('click', function (e) { var i = e.target.dataset.kdel; if (i == null) return; var f = kml.files[+i]; if (!window.confirm('¿Quitar la capa "' + f.name + '" de este teléfono?')) return; kml.files.splice(+i, 1); kmlSave(); kmlRebuild(); renderPanel(); });
 $('#reloadBtn').onclick = function () { revCache.clear(); closePanel(); reloadTiles(); startCatastro(); };
 document.querySelectorAll('[data-base]').forEach(function (b) { b.onclick = function () { setBase(b.dataset.base); }; });
 
@@ -1272,6 +1401,12 @@ $('#searchForm').addEventListener('submit', function (e) {
   $('#q').blur();
   var c = C.parseCoords(q);
   if (c) return goTo(c.lat, c.lng, 19, fmtLL(L.latLng(c.lat, c.lng)));
+  var nq = q.toUpperCase().replace(/\s+/g, ''), km = nq.length >= 3 ? kml.feats.filter(function (k) { return k.type === 'pt' && k.name && k.name.toUpperCase().replace(/\s+/g, '').indexOf(nq) >= 0; }).slice(0, 30) : [];
+  if (km.length) {
+    showResults(km.map(function (k, i) { return '<button class="res" data-i="' + i + '"><b>' + esc(k.name) + '</b><span>' + esc(kmlFileName(k.file)) + '</span></button>'; }).join(''));
+    $('#results').onclick = function (ev) { var b2 = ev.target.closest('.res'); if (!b2) return; var k = km[+b2.dataset.i]; hideResults(); map.setView(k.ll, 19); setTimeout(function () { onTap(L.latLng(k.ll[0], k.ll[1]), { title: k.name, badge: kmlFileName(k.file), kml: k }); }, 700); };
+    return;
+  }
   var mzq = q.match(/\bm(?:z|zn|zna|anzana)\.?\s*([a-z0-9]{1,4})\b(?:[\s,.-]*(?:lt|lote)\.?\s*([0-9]{1,4}[a-z]?))?/i);
   if (mzq && catReady()) return searchMzLt(mzq[1].toUpperCase(), mzq[2] ? mzq[2].toUpperCase() : null);
   showResults('<div class="res-msg"><span class="spin" style="display:inline-block;vertical-align:-2px"></span> Buscando…</div>');
@@ -1299,14 +1434,14 @@ $('#searchForm').addEventListener('submit', function (e) {
 $('#q').addEventListener('input', function () { if (!this.value) hideResults(); });
 
 /* ---------- mi ubicación ---------- */
-var gMe = L.layerGroup().addTo(map);
+var gMe = L.layerGroup().addTo(map), lastLoc = null;
 $('#locateBtn').onclick = function () {
   var btn = this;
   if (!navigator.geolocation) return toast('Este navegador no permite obtener la ubicación.');
   btn.classList.add('busy');
   navigator.geolocation.getCurrentPosition(function (p) {
     btn.classList.remove('busy');
-    var ll = L.latLng(p.coords.latitude, p.coords.longitude);
+    var ll = L.latLng(p.coords.latitude, p.coords.longitude); lastLoc = ll;
     gMe.clearLayers();
     L.circle(ll, { radius: p.coords.accuracy, color: '#2b7de9', weight: 1, fillOpacity: 0.12, interactive: false, renderer: rSel }).addTo(gMe);
     L.marker(ll, { pane: 'labels', interactive: false, icon: L.divIcon({ className: 'pin me', iconSize: [0, 0], html: '<i></i>' }) }).addTo(gMe);
@@ -1393,6 +1528,8 @@ map.on('click', function (e) {
   if (meas.on) { meas.pts.push(e.latlng); measRender(); return; }
   if (!$('#results').hidden) return hideResults();
   if (!$('#panel').hidden) return closePanel();
+  var kp = hitKml(e.latlng);
+  if (kp) return onTap(L.latLng(kp.ll[0], kp.ll[1]), { title: kp.name || 'Punto', badge: kmlFileName(kp.file) || 'Mi capa', kml: kp });
   onTap(e.latlng);
 });
 map.on('contextmenu', function (e) { if (!meas.on) onTap(e.latlng); });
