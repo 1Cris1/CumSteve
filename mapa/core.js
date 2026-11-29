@@ -412,7 +412,7 @@ function clusterBlocks(rings, src, opt) {
   // cuántas construcciones caen en cada grupo
   var centers = bp.map(function (r) { var sx = 0, sy = 0; r.forEach(function (q) { sx += q.X; sy += q.Y; }); return [sx / r.length, sy / r.length]; });
   ex.forEach(function (e) {
-    var o = CL.JS.Lighten(e.outer, 0.6 * upm); if (!o || o.length < 3) return;
+    var o = CL.JS.Lighten(e.outer, 1.3 * upm); if (!o || o.length < 3) return;          // bordes más rectos
     for (var i = 0; i < o.length; i++) for (var j = 0; j < edge.length; j++) { var g = edge[j]; if (segDist(o[i].X, o[i].Y, g[0], g[1], g[2], g[3]) < 2) return; }
     var P = o.map(function (q) { return [q.X, q.Y]; }), A = Math.abs(area(P)) / (upm * upm);
     var n = 0; centers.forEach(function (q) { if (pip(q[0], q[1], P)) n++; });
