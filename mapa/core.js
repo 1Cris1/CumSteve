@@ -17,7 +17,8 @@ function mpuAt(gy) { return MPU0 * Math.cos(gToLL(0, gy)[0] * D2R); }   // metro
 function tileOf(lat, lng, z) { var g = llToG(lat, lng), f = EXT * Math.pow(2, TZ - z); return [Math.floor(g[0] / f), Math.floor(g[1] / f)]; }
 
 /* ---------- geometría plana ---------- */
-function area(p) { var s = 0, n = p.length; for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
+/* área con signo; se calcula respecto al primer vértice para no perder precisión con coordenadas grandes */
+function area(p) { var s = 0, n = p.length, ox = n ? p[0][0] : 0, oy = n ? p[0][1] : 0; for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n]; s += (a[0] - ox) * (b[1] - oy) - (b[0] - ox) * (a[1] - oy); } return s / 2; }
 function perim(p) { var s = 0, n = p.length; for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n]; s += Math.hypot(a[0] - b[0], a[1] - b[1]); } return s; }
 function pip(x, y, p) {
   var ins = false;
@@ -27,7 +28,12 @@ function pip(x, y, p) {
   }
   return ins;
 }
-function labelPoint(p) {
+function labelPoint(p0) {
+  if (!p0.length) return [0, 0];
+  var ox = p0[0][0], oy = p0[0][1], p = p0.map(function (q) { return [q[0] - ox, q[1] - oy]; }), r = labelPointLocal(p);
+  return [r[0] + ox, r[1] + oy];
+}
+function labelPointLocal(p) {
   var A = area(p), cx = 0, cy = 0, n = p.length;
   for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n], f = a[0] * b[1] - b[0] * a[1]; cx += (a[0] + b[0]) * f; cy += (a[1] + b[1]) * f; }
   var c = A ? [cx / (6 * A), cy / (6 * A)] : p[0];
@@ -388,6 +394,10 @@ function buildLots(osm) {
 }
 
 /* ---------- utilidades lat/lng ---------- */
+function labelPointLL(ring) {
+  var G = ring.map(function (c) { return llToG(c[0], c[1]); }), lp = labelPoint(G);
+  return gToLL(lp[0], lp[1]);
+}
 function pointInRingLL(lat, lng, ring) { return pip(lng, lat, ring.map(function (c) { return [c[1], c[0]]; })); }
 function areaLL(ll) {
   if (ll.length < 3) return 0;
@@ -458,6 +468,6 @@ root.MZCore = {
   EXT: EXT, TZ: TZ, llToG: llToG, gToLL: gToLL, mpuAt: mpuAt, tileOf: tileOf,
   decodeMVT: decodeMVT, extractTile: extractTile, extractOverpass: extractOverpass, VT_LAYERS: VT_LAYERS,
   buildBlocks: buildBlocks, lotsFromTiles: lotsFromTiles, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
-  pointInRingLL: pointInRingLL, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords
+  pointInRingLL: pointInRingLL, labelPointLL: labelPointLL, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords
 };
 })(typeof window !== 'undefined' ? window : globalThis);
