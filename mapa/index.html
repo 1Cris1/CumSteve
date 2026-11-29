@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#11191d">
 <title>Manzanas y Lotes</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <style>
 :root{
   --panel:#18232a; --panel2:#213039; --line:#2f414b; --fg:#e8f0f2; --muted:#9db0b8;
@@ -185,397 +185,17 @@ body.measuring .fabs{bottom:calc(140px + var(--sb))}
   </div>
   <div class="acts"><button class="btn" id="reloadBtn">Recargar datos de esta zona</button></div>
   <p class="note" id="osmDiag"></p>
-  <p class="note">Todo es gratis y sin cuenta. Las manzanas se calculan con las calles de OpenStreetMap, y los lotes son las construcciones mapeadas allí. La letra de manzana y el número de lote <b>oficiales</b> solo aparecen donde COFOPRI publica su catastro.</p>
-  <p class="note">Datos: © colaboradores de OpenStreetMap (ODbL) · COFOPRI · Esri · CARTO · búsqueda Nominatim.</p>
+  <p class="note">Todo es gratis y sin cuenta. Las manzanas se calculan restando las calles de OpenStreetMap al terreno, y los lotes son las construcciones mapeadas allí (precisión ≈ 0,6 m). La letra de manzana y el número de lote <b>oficiales</b> solo aparecen donde COFOPRI publica su catastro.</p>
+  <p class="note">Datos: © colaboradores de OpenStreetMap (ODbL) · mosaicos OpenFreeMap / VersaTiles · COFOPRI · Esri · CARTO · búsqueda Nominatim.</p>
 </div>
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-
-<!-- ================= NÚCLEO DE CÁLCULO (sin DOM; se puede probar aparte) ================= -->
-<script id="mz-core">
-(function (root) {
-'use strict';
-var R = 6371008.8, D2R = Math.PI / 180;
-
-function makeProj(lat0, lon0) {
-  var k = Math.cos(lat0 * D2R);
-  return {
-    fwd: function (lat, lon) { return [R * (lon - lon0) * D2R * k, R * (lat - lat0) * D2R]; },
-    inv: function (p) { return [lat0 + p[1] / R / D2R, lon0 + p[0] / R / D2R / k]; }
-  };
-}
-
-/* ---------- geometría plana (metros) ---------- */
-function sub(a, b) { return [a[0] - b[0], a[1] - b[1]]; }
-function cross(a, b) { return a[0] * b[1] - a[1] * b[0]; }
-function d2(a, b) { var x = a[0] - b[0], y = a[1] - b[1]; return x * x + y * y; }
-function unit(v) { var l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; }
-function area(p) { var s = 0, n = p.length; for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
-function perim(p) { var s = 0, n = p.length; for (var i = 0; i < n; i++) s += Math.sqrt(d2(p[i], p[(i + 1) % n])); return s; }
-function plen(p) { var s = 0; for (var i = 1; i < p.length; i++) s += Math.sqrt(d2(p[i - 1], p[i])); return s; }
-function segDist(p, a, b) {
-  var vx = b[0] - a[0], vy = b[1] - a[1], L = vx * vx + vy * vy;
-  if (!L) return Math.sqrt(d2(p, a));
-  var t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L));
-  return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy);
-}
-function simplify(pts, tol) {
-  if (pts.length <= 2) return pts;
-  var keep = new Uint8Array(pts.length), st = [[0, pts.length - 1]];
-  keep[0] = keep[pts.length - 1] = 1;
-  while (st.length) {
-    var s = st.pop(), a = s[0], b = s[1], md = 0, mi = -1;
-    for (var i = a + 1; i < b; i++) { var d = segDist(pts[i], pts[a], pts[b]); if (d > md) { md = d; mi = i; } }
-    if (md > tol) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
-  }
-  return pts.filter(function (_, i) { return keep[i]; });
-}
-function orient(a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
-function isSimple(p) {
-  var n = p.length; if (n < 3) return false;
-  for (var i = 0; i < n; i++) {
-    var a = p[i], b = p[(i + 1) % n];
-    var minx = Math.min(a[0], b[0]), maxx = Math.max(a[0], b[0]), miny = Math.min(a[1], b[1]), maxy = Math.max(a[1], b[1]);
-    for (var j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      var c = p[j], d = p[(j + 1) % n];
-      if (Math.max(c[0], d[0]) < minx || Math.min(c[0], d[0]) > maxx || Math.max(c[1], d[1]) < miny || Math.min(c[1], d[1]) > maxy) continue;
-      var o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
-      if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return false;
-    }
-  }
-  return true;
-}
-/* Recorta un polígono CCW hacia adentro; ws[i] = distancia para el lado i (p[i] -> p[i+1]). */
-function offsetIn(p, ws) {
-  var n = p.length, out = [];
-  for (var i = 0; i < n; i++) {
-    var ip = (i - 1 + n) % n, a = p[ip], c = p[i], b = p[(i + 1) % n];
-    var d1 = unit(sub(c, a)), d2v = unit(sub(b, c));
-    var n1 = [-d1[1], d1[0]], n2 = [-d2v[1], d2v[0]];
-    var w1 = ws[ip], w2 = ws[i];
-    var cr = cross(d1, d2v), dot = d1[0] * d2v[0] + d1[1] * d2v[1];
-    if (Math.abs(cr) < 0.03) {
-      if (dot > 0) { var w = (w1 + w2) / 2, nn = unit([n1[0] + n2[0], n1[1] + n2[1]]); out.push([c[0] + nn[0] * w, c[1] + nn[1] * w]); }
-      else { out.push([c[0] + n1[0] * w1, c[1] + n1[1] * w1], [c[0] + n2[0] * w2, c[1] + n2[1] * w2]); }
-      continue;
-    }
-    var p1 = [a[0] + n1[0] * w1, a[1] + n1[1] * w1], p2 = [c[0] + n2[0] * w2, c[1] + n2[1] * w2];
-    var t = cross(sub(p2, p1), d2v) / cr, q = [p1[0] + d1[0] * t, p1[1] + d1[1] * t];
-    if (cr < 0 && Math.sqrt(d2(q, c)) > 2.5 * Math.max(w1, w2)) {
-      out.push([c[0] + n1[0] * w1, c[1] + n1[1] * w1], [c[0] + n2[0] * w2, c[1] + n2[1] * w2]);
-    } else out.push(q);
-  }
-  var clean = [];
-  for (var k = 0; k < out.length; k++) if (!clean.length || d2(out[k], clean[clean.length - 1]) > 0.0025) clean.push(out[k]);
-  if (clean.length > 2 && d2(clean[0], clean[clean.length - 1]) < 0.0025) clean.pop();
-  return clean;
-}
-function tryInset(p, ws, A) {
-  var r = offsetIn(p, ws);
-  if (r.length >= 3) { var a = area(r); if (a > 0.12 * A && a < A && isSimple(r)) return r; }
-  var u = ws.map(function () { return 3; });
-  r = offsetIn(p, u);
-  if (r.length >= 3) { var a2 = area(r); if (a2 > 0.12 * A && a2 < A && isSimple(r)) return r; }
-  return null;
-}
-function labelPoint(p) {
-  var A = area(p), cx = 0, cy = 0, n = p.length;
-  for (var i = 0; i < n; i++) { var a = p[i], b = p[(i + 1) % n], f = a[0] * b[1] - b[0] * a[1]; cx += (a[0] + b[0]) * f; cy += (a[1] + b[1]) * f; }
-  var c = A ? [cx / (6 * A), cy / (6 * A)] : p[0];
-  if (pip(c[0], c[1], p)) return c;
-  var xs = [];
-  for (var j = 0; j < n; j++) {
-    var u = p[j], v = p[(j + 1) % n];
-    if ((u[1] > c[1]) !== (v[1] > c[1])) xs.push(u[0] + (c[1] - u[1]) * (v[0] - u[0]) / (v[1] - u[1]));
-  }
-  xs.sort(function (x, y) { return x - y; });
-  var best = null, bw = -1;
-  for (var k = 0; k + 1 < xs.length; k += 2) if (xs[k + 1] - xs[k] > bw) { bw = xs[k + 1] - xs[k]; best = [(xs[k] + xs[k + 1]) / 2, c[1]]; }
-  return best || c;
-}
-function pip(x, y, p) {
-  var ins = false;
-  for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
-    var xi = p[i][0], yi = p[i][1], xj = p[j][0], yj = p[j][1];
-    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) ins = !ins;
-  }
-  return ins;
-}
-
-/* ---------- reglas de calles (OSM) ---------- */
-var MAJOR = /^(motorway|trunk|primary|secondary|tertiary)$/;
-function isOneway(t) { return t.oneway === 'yes' || t.oneway === '1' || t.oneway === '-1' || t.junction === 'roundabout'; }
-function acceptWay(t) {
-  if (!t) return false;
-  if (t.area === 'yes') return false;
-  if (t.tunnel && t.tunnel !== 'no') return false;
-  if (t.covered === 'yes' || t.indoor === 'yes') return false;
-  var h = t.highway;
-  if (h) {
-    if (/^(proposed|construction|platform|bus_stop|corridor|elevator|raceway|abandoned|disused|razed|rest_area|services)$/.test(h)) return false;
-    if (h === 'service' && (!t.name || /^(driveway|parking_aisle|drive-through|emergency_access)$/.test(t.service || ''))) return false;
-    if (/^(footway|path|steps|cycleway|bridleway|track)$/.test(h)) {
-      if (/^(sidewalk|crossing|access_aisle|traffic_island)$/.test(t.footway || '')) return false;
-      return !!t.name;
-    }
-    return true;
-  }
-  if (t.railway) return /^(rail|light_rail|subway|tram)$/.test(t.railway);
-  if (t.waterway) return /^(river|canal)$/.test(t.waterway);
-  return false;
-}
-/* distancia aproximada del eje de la calle al borde de la manzana (vereda incluida), en metros */
-function halfWidth(t) {
-  var w = parseFloat(String(t.width || '').replace(',', '.'));
-  if (w > 2 && w < 80) return Math.min(25, w / 2 + 2);
-  if (t.railway) return 5;
-  if (t.waterway) return t.waterway === 'river' ? 10 : 4;
-  var ow = isOneway(t);
-  switch (t.highway) {
-    case 'motorway': case 'trunk': return ow ? 9 : 15;
-    case 'primary': return ow ? 8 : 12;
-    case 'secondary': return ow ? 7 : 10;
-    case 'tertiary': return ow ? 6 : 8;
-    case 'motorway_link': case 'trunk_link': case 'primary_link': case 'secondary_link': case 'tertiary_link': return 5;
-    case 'residential': case 'unclassified': case 'road': case 'living_street': return 6;
-    case 'service': return 4;
-    case 'pedestrian': return 3;
-    default: return 1.5;
-  }
-}
-function streetName(t) {
-  return t.name || t['name:es'] || t.ref || (t.railway ? 'Vía férrea' : t.waterway ? (t.waterway === 'river' ? 'Río' : 'Canal') : '');
-}
-
-/* ---------- MANZANAS: polígonos encerrados por las calles ---------- */
-function buildBlocks(osm, opt) {
-  opt = opt || {};
-  var maxArea = opt.maxArea || 600000;
-  var nodes = new Map(), ways = [], els = (osm && osm.elements) || [];
-  for (var i = 0; i < els.length; i++) {
-    var e = els[i];
-    if (e.type === 'node') nodes.set(e.id, e);
-    else if (e.type === 'way' && e.nodes && acceptWay(e.tags || {})) ways.push(e);
-  }
-  if (!ways.length || !nodes.size) return [];
-  var mnA = 90, mxA = -90, mnO = 180, mxO = -180;
-  nodes.forEach(function (n) { if (n.lat < mnA) mnA = n.lat; if (n.lat > mxA) mxA = n.lat; if (n.lon < mnO) mnO = n.lon; if (n.lon > mxO) mxO = n.lon; });
-  var P = makeProj((mnA + mxA) / 2, (mnO + mxO) / 2), xy = new Map();
-  function XY(id) { var p = xy.get(id); if (!p) { var n = nodes.get(id); p = P.fwd(n.lat, n.lon); xy.set(id, p); } return p; }
-
-  var use = new Map(), wl = [];
-  ways.forEach(function (w) {
-    var ids = [];
-    w.nodes.forEach(function (id) { if (nodes.has(id) && ids[ids.length - 1] !== id) ids.push(id); });
-    if (ids.length < 2) return;
-    wl.push({ ids: ids, tags: w.tags || {} });
-    for (var k = 0; k < ids.length; k++) use.set(ids[k], (use.get(ids[k]) || 0) + ((k === 0 || k === ids.length - 1) ? 2 : 1));
-  });
-
-  var edges = [], seen = new Set();
-  wl.forEach(function (w) {
-    var hw = halfWidth(w.tags), name = streetName(w.tags), mj = MAJOR.test(w.tags.highway || '') && isOneway(w.tags);
-    var s = 0;
-    for (var k = 1; k < w.ids.length; k++) {
-      if (k === w.ids.length - 1 || use.get(w.ids[k]) >= 2) {
-        var seg = w.ids.slice(s, k + 1); s = k;
-        if (seg[0] === seg[seg.length - 1] && seg.length < 4) continue;
-        var k1 = seg.join(','), k2 = seg.slice().reverse().join(','), key = k1 < k2 ? k1 : k2;
-        if (seen.has(key)) continue; seen.add(key);
-        edges.push({ u: seg[0], v: seg[seg.length - 1], ids: seg, hw: hw, name: name, mj: mj });
-      }
-    }
-  });
-
-  var H = [];
-  edges.forEach(function (e) {
-    var pts = e.ids.map(XY);
-    var a = { o: e.u, d: e.v, pts: pts, hw: e.hw, name: e.name, mj: e.mj, alive: true };
-    var b = { o: e.v, d: e.u, pts: pts.slice().reverse(), hw: e.hw, name: e.name, mj: e.mj, alive: true };
-    a.twin = H.length + 1; b.twin = H.length; H.push(a, b);
-  });
-  var outs = new Map();
-  H.forEach(function (h, i) { var l = outs.get(h.o); if (!l) { l = []; outs.set(h.o, l); } l.push(i); });
-
-  // quitar calles sin salida (no encierran nada)
-  var deg = new Map(), stack = [];
-  outs.forEach(function (l, v) { deg.set(v, l.length); if (l.length === 1) stack.push(v); });
-  while (stack.length) {
-    var v = stack.pop();
-    if (deg.get(v) !== 1) continue;
-    var hi = -1, lst = outs.get(v);
-    for (var q = 0; q < lst.length; q++) if (H[lst[q]].alive) { hi = lst[q]; break; }
-    if (hi < 0) continue;
-    var h = H[hi]; h.alive = false; H[h.twin].alive = false;
-    deg.set(v, deg.get(v) - 1);
-    var w2 = h.d; deg.set(w2, deg.get(w2) - 1); if (deg.get(w2) === 1) stack.push(w2);
-  }
-  outs.forEach(function (l, v) {
-    var al = l.filter(function (i) { return H[i].alive; });
-    al.forEach(function (i) {
-      var h = H[i], p0 = h.pts[0], k = 1;
-      while (k < h.pts.length - 1 && d2(h.pts[k], p0) < 1e-4) k++;
-      h.ang = Math.atan2(h.pts[k][1] - p0[1], h.pts[k][0] - p0[0]);
-    });
-    al.sort(function (x, y) { return H[x].ang - H[y].ang; });
-    al.forEach(function (i, k) { H[i].pos = k; });
-    outs.set(v, al);
-  });
-
-  var vis = new Uint8Array(H.length), blocks = [];
-  for (var s0 = 0; s0 < H.length; s0++) {
-    if (!H[s0].alive || vis[s0]) continue;
-    var cyc = [], cur = s0, g = 0, ok = true;
-    do {
-      vis[cur] = 1; cyc.push(cur);
-      var l2 = outs.get(H[cur].d), p = H[H[cur].twin].pos;
-      if (!l2 || !l2.length || p == null) { ok = false; break; }
-      cur = l2[(p - 1 + l2.length) % l2.length];
-      if (++g > 60000) { ok = false; break; }
-    } while (cur !== s0);
-    if (!ok) continue;
-    var b = makeBlock(cyc);
-    if (b) blocks.push(b);
-  }
-  return blocks;
-
-  function makeBlock(cyc) {
-    var pts = [], ws = [], streets = new Map(), set = new Set(cyc), bridge = false, mjLen = 0, tot = 0;
-    cyc.forEach(function (hi) {
-      var h = H[hi];
-      if (set.has(h.twin)) bridge = true;
-      var sp = simplify(h.pts, 0.35);
-      for (var k = 0; k < sp.length - 1; k++) { pts.push(sp[k]); ws.push(h.hw); }
-      var L = plen(h.pts); tot += L; if (h.mj) mjLen += L;
-      if (h.name) streets.set(h.name, (streets.get(h.name) || 0) + L);
-    });
-    if (pts.length < 3) return null;
-    var A = area(pts);
-    if (A <= 0 || A < 40 || A > maxArea) return null;        // A<=0: cara exterior
-    var Pm = perim(pts), thick = 2 * A / Pm;
-    if (thick < 5) return null;                                // franja angosta
-    if (mjLen / tot >= 0.5 && thick < 20) return null;         // berma central de avenida
-    var ring = bridge ? null : tryInset(pts, ws, A);
-    if (!ring) { if (A < 2000) return null; ring = pts; }
-    var A2 = area(ring);
-    if (A2 < 50) return null;
-    var ll = ring.map(P.inv), bb = [90, 180, -90, -180];
-    ll.forEach(function (c) { if (c[0] < bb[0]) bb[0] = c[0]; if (c[1] < bb[1]) bb[1] = c[1]; if (c[0] > bb[2]) bb[2] = c[0]; if (c[1] > bb[3]) bb[3] = c[1]; });
-    var st = []; streets.forEach(function (len, name) { st.push({ name: name, len: len }); });
-    st.sort(function (x, y) { return y.len - x.len; });
-    return { ring: ll, area: A2, perimeter: perim(ring), grossArea: A, streets: st, label: P.inv(labelPoint(ring)), bb: bb };
-  }
-}
-
-/* ---------- LOTES / construcciones y numeración ---------- */
-function buildLots(osm) {
-  var lots = [], nums = [], els = (osm && osm.elements) || [], P = null;
-  for (var i = 0; i < els.length; i++) {
-    var e = els[i], t = e.tags || {};
-    if (e.type === 'node') {
-      if (t['addr:housenumber']) nums.push({ lat: e.lat, lng: e.lon, num: t['addr:housenumber'], street: t['addr:street'] || '' });
-      continue;
-    }
-    if (e.type !== 'way' || !e.geometry) continue;
-    var g = e.geometry.filter(Boolean);
-    if (g.length < 2) continue;
-    if (!P) P = makeProj(g[0].lat, g[0].lon);
-    var closed = g.length >= 4 && g[0].lat === g[g.length - 1].lat && g[0].lon === g[g.length - 1].lon;
-    var ring = (closed ? g.slice(0, -1) : g).map(function (c) { return [c.lat, c.lon]; });
-    var xyr = ring.map(function (c) { return P.fwd(c[0], c[1]); });
-    var A = closed ? Math.abs(area(xyr)) : 0;
-    var cen = ring[0];
-    if (closed && A > 0) { var lp = xyr; if (area(lp) < 0) lp = lp.slice().reverse(); cen = P.inv(labelPoint(lp)); }
-    if (t['addr:housenumber']) nums.push({ lat: cen[0], lng: cen[1], num: t['addr:housenumber'], street: t['addr:street'] || '' });
-    if (t.building && closed && A >= 4) {
-      var bb = [90, 180, -90, -180];
-      ring.forEach(function (c) { if (c[0] < bb[0]) bb[0] = c[0]; if (c[1] < bb[1]) bb[1] = c[1]; if (c[0] > bb[2]) bb[2] = c[0]; if (c[1] > bb[3]) bb[3] = c[1]; });
-      lots.push({ ring: ring, area: A, perimeter: perim(xyr), tags: t, bb: bb, center: cen, id: e.id });
-    }
-  }
-  return { lots: lots, nums: nums };
-}
-
-/* ---------- utilidades lat/lng ---------- */
-function pointInRingLL(lat, lng, ring) { return pip(lng, lat, ring.map(function (c) { return [c[1], c[0]]; })); }
-function areaLL(ll) {
-  if (ll.length < 3) return 0;
-  var P = makeProj(ll[0][0], ll[0][1]);
-  return Math.abs(area(ll.map(function (c) { return P.fwd(c[0], c[1]); })));
-}
-
-/* ---------- UTM (WGS84) ---------- */
-var UA = 6378137, UF = 1 / 298.257223563, E2 = UF * (2 - UF), EP2 = E2 / (1 - E2), K0 = 0.9996;
-function toUTM(lat, lon) {
-  var zone = Math.floor((lon + 180) / 6) + 1, lon0 = ((zone - 1) * 6 - 180 + 3) * D2R;
-  var ph = lat * D2R, N = UA / Math.sqrt(1 - E2 * Math.sin(ph) * Math.sin(ph)), T = Math.tan(ph) * Math.tan(ph);
-  var C = EP2 * Math.cos(ph) * Math.cos(ph), A = Math.cos(ph) * (lon * D2R - lon0);
-  var M = UA * ((1 - E2 / 4 - 3 * E2 * E2 / 64 - 5 * E2 * E2 * E2 / 256) * ph - (3 * E2 / 8 + 3 * E2 * E2 / 32 + 45 * E2 * E2 * E2 / 1024) * Math.sin(2 * ph)
-    + (15 * E2 * E2 / 256 + 45 * E2 * E2 * E2 / 1024) * Math.sin(4 * ph) - (35 * E2 * E2 * E2 / 3072) * Math.sin(6 * ph));
-  var x = K0 * N * (A + (1 - T + C) * A * A * A / 6 + (5 - 18 * T + T * T + 72 * C - 58 * EP2) * Math.pow(A, 5) / 120) + 500000;
-  var y = K0 * (M + N * Math.tan(ph) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24 + (61 - 58 * T + T * T + 600 * C - 330 * EP2) * Math.pow(A, 6) / 720));
-  if (lat < 0) y += 10000000;
-  return { zone: zone, south: lat < 0, e: x, n: y };
-}
-function fromUTM(zone, south, x, y) {
-  x -= 500000; if (south) y -= 10000000;
-  var lon0 = ((zone - 1) * 6 - 180 + 3) * D2R, M = y / K0;
-  var mu = M / (UA * (1 - E2 / 4 - 3 * E2 * E2 / 64 - 5 * E2 * E2 * E2 / 256));
-  var e1 = (1 - Math.sqrt(1 - E2)) / (1 + Math.sqrt(1 - E2));
-  var p1 = mu + (3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4) / 32) * Math.sin(4 * mu)
-    + (151 * Math.pow(e1, 3) / 96) * Math.sin(6 * mu) + (1097 * Math.pow(e1, 4) / 512) * Math.sin(8 * mu);
-  var s = Math.sin(p1), c = Math.cos(p1), N1 = UA / Math.sqrt(1 - E2 * s * s), T1 = Math.tan(p1) * Math.tan(p1), C1 = EP2 * c * c;
-  var R1 = UA * (1 - E2) / Math.pow(1 - E2 * s * s, 1.5), D = x / (N1 * K0);
-  var lat = p1 - (N1 * Math.tan(p1) / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * EP2) * Math.pow(D, 4) / 24
-    + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * EP2 - 3 * C1 * C1) * Math.pow(D, 6) / 720);
-  var lon = lon0 + (D - (1 + 2 * T1 + C1) * Math.pow(D, 3) / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * EP2 + 24 * T1 * T1) * Math.pow(D, 5) / 120) / c;
-  return [lat / D2R, lon / D2R];
-}
-
-/* ---------- lectura de coordenadas escritas ---------- */
-function okLL(lat, lng) { return isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180; }
-function parseCoords(s) {
-  s = String(s || '').trim(); if (!s) return null;
-  var m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || s.match(/[?&](?:q|query|ll)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i);
-  if (m) return { lat: +m[1], lng: +m[2] };
-  // grados/minutos/segundos: 12°04'25"S 76°56'43"W
-  var dms = [], re = /(\d{1,3})\s*[°º:\s]\s*(\d{1,2})?\s*['′:\s]?\s*(\d{1,2}(?:[.,]\d+)?)?\s*(?:"|″|'')?\s*([NSEWOnsewo])/g, d;
-  while ((d = re.exec(s))) {
-    var v = +d[1] + (d[2] ? +d[2] / 60 : 0) + (d[3] ? parseFloat(d[3].replace(',', '.')) / 3600 : 0), h = d[4].toUpperCase();
-    dms.push({ v: (h === 'S' || h === 'W' || h === 'O') ? -v : v, lat: h === 'N' || h === 'S' });
-  }
-  if (dms.length === 2) {
-    var la = dms[0].lat ? dms[0] : dms[1], lo = dms[0].lat ? dms[1] : dms[0];
-    if (la !== lo && okLL(la.v, lo.v)) return { lat: la.v, lng: lo.v };
-  }
-  // UTM: "18L 285000 8665000", "18 285000 8665000", "285000 8665000" (zona 18 sur por defecto)
-  var u = s.replace(/\b(este|norte|e|n|x|y)\s*[:=]?\s*/gi, ' ').replace(/[,;]/g, ' ').trim();
-  m = u.match(/^(?:(\d{1,2})\s*([C-HJ-NP-Xc-hj-np-x])?\s+)?(\d{6}(?:\.\d+)?)\s+(\d{7}(?:\.\d+)?)$/);
-  if (m) {
-    var zone = m[1] ? +m[1] : 18, band = (m[2] || '').toUpperCase(), south = band ? band < 'N' : true;
-    if (/sur|south|\bs\b/i.test(s)) south = true;
-    if (zone >= 1 && zone <= 60) { var r = fromUTM(zone, south, +m[3], +m[4]); if (okLL(r[0], r[1])) return { lat: r[0], lng: r[1] }; }
-  }
-  // decimales: "-12.0735, -76.9452"
-  m = s.match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
-  if (m) {
-    var a = +m[1], b = +m[2];
-    if (Math.abs(a) > 90 || (a < -60 && b > -25 && b < 15)) { var tmp = a; a = b; b = tmp; }
-    if (okLL(a, b) && (String(m[1]).indexOf('.') > 0 || String(m[2]).indexOf('.') > 0)) return { lat: a, lng: b };
-  }
-  return null;
-}
-
-root.MZCore = {
-  makeProj: makeProj, buildBlocks: buildBlocks, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
-  pointInRingLL: pointInRingLL, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords,
-  _t: { area: area, isSimple: isSimple, offsetIn: offsetIn, labelPoint: labelPoint, simplify: simplify }
-};
-})(typeof window !== 'undefined' ? window : globalThis);
-</script>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script>window.L || document.write('<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>');</script>
+<script src="vendor/clipper.min.js"></script>
+<script>window.ClipperLib || document.write('<script src="https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js"><\/script>');</script>
+<script src="core.js"></script>
 
 <!-- ================= APLICACIÓN ================= -->
 <script>
@@ -654,20 +274,29 @@ function chip(html, cls, sticky) {
   if (!sticky) chipT = setTimeout(function () { c.hidden = true; }, 3500);
 }
 
-/* ---------- OpenStreetMap (Overpass): descarga por cuadrículas, con caché en el teléfono ---------- */
+/* ---------- DATOS DE OPENSTREETMAP ----------
+   1) Mosaicos vectoriales por CDN (OpenFreeMap; de respaldo VersaTiles): rápidos, gratis y sin límite.
+   2) Si ambos fallan, se consulta a Overpass.
+   Todo lo descargado se guarda en el teléfono (14 días). */
+var Z_BLOCKS = 16, Z_LOTS = 17, Z_LABELS = 18, Z_SHOW = 15;
+var TTL = 14 * 864e5, MAX_TILES = 12;
+var diag = { src: '', ms: 0, net: 0, cached: 0, errs: {}, slow: false };
 var OVERPASS = ['https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 var opPref = +store.get('opPref', 0) || 0;
-var diag = { host: '', ms: 0, slow: false, cached: 0, net: 0 };
-/* Pide a un servidor; si en 6 s no contesta, pregunta también al siguiente. Gana el primero que responde bien. */
+function errText(e) { return (e && (e.name === 'AbortError' ? 'tiempo agotado' : e.message)) || 'error'; }
+function fetchTO(url, ms, opts) {
+  var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, ms);
+  return fetch(url, Object.assign({ signal: ctl.signal }, opts || {})).then(function (r) { clearTimeout(t); return r; }, function (e) { clearTimeout(t); throw e; });
+}
 function overpass(q) {
   return new Promise(function (resolve, reject) {
     var order = OVERPASS.map(function (_, i) { return (opPref + i) % OVERPASS.length; });
-    var started = 0, failed = 0, finished = false, ctls = [], last, t0 = Date.now(), hedge;
+    var started = 0, failed = 0, finished = false, ctls = [], last, hedge;
     function finish() { finished = true; clearInterval(hedge); diag.slow = false; }
     function launch() {
       if (finished || started >= order.length) return;
-      var idx = order[started++], ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 30000);
+      var idx = order[started++], ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 40000);
       ctls.push(ctl);
       if (started > 1) { diag.slow = true; status(); }
       fetch(OVERPASS[idx], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal })
@@ -676,40 +305,21 @@ function overpass(q) {
           if (j.remark && /error|timed out|out of memory|rate/i.test(j.remark) && !(j.elements && j.elements.length)) throw new Error(j.remark);
           if (finished) return;
           finish(); ctls.forEach(function (c) { if (c !== ctl) c.abort(); });
-          opPref = idx; store.set('opPref', idx);
-          diag.host = OVERPASS[idx].split('/')[2]; diag.ms = Date.now() - t0; diag.net++;
-          resolve(j);
+          opPref = idx; store.set('opPref', idx); resolve(j);
         })
-        .catch(function (e) {
-          if (finished) return;
-          last = e; failed++;
-          if (started < order.length) launch();
-          else if (failed >= started) { finish(); reject(last); }
-        })
+        .catch(function (e) { if (finished) return; last = e; failed++; if (started < order.length) launch(); else if (failed >= started) { finish(); reject(last); } })
         .then(function () { clearTimeout(tm); });
     }
-    launch();
-    hedge = setInterval(launch, 6000);
+    launch(); hedge = setInterval(launch, 6000);
   });
 }
-var Z_BLOCKS = 16, Z_LOTS = 17, Z_LABELS = 18, Z_SHOW = 15;
-var TTL = 14 * 864e5;
-var Q_ROADS = function (bb) {
-  return '[out:json][timeout:25];(' +
-    'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|pedestrian|road)$"](' + bb + ');' +
-    'way["highway"~"^(service|footway|path|steps|track)$"]["name"](' + bb + ');' +
-    'way["railway"~"^(rail|light_rail|subway|tram)$"](' + bb + ');way["waterway"~"^(river|canal)$"](' + bb + '););out body qt;>;out skel qt;';
-};
-var Q_LOTS = function (bb) { return '[out:json][timeout:25];(way["building"](' + bb + ');node["addr:housenumber"](' + bb + '););out geom qt;'; };
-
-/* caché local (IndexedDB); si el navegador no lo permite, simplemente no se usa */
 var idb = (function () {
   var p = null;
   function open() {
     if (!p) p = new Promise(function (res) {
       try {
-        var r = indexedDB.open('mzlt-cache', 1);
-        r.onupgradeneeded = function () { r.result.createObjectStore('t'); };
+        var r = indexedDB.open('mzlt-cache', 2);
+        r.onupgradeneeded = function () { try { r.result.deleteObjectStore('t'); } catch (e) { } r.result.createObjectStore('t'); };
         r.onsuccess = function () { res(r.result); };
         r.onerror = r.onblocked = function () { res(null); };
         setTimeout(function () { res(null); }, 3000);
@@ -722,105 +332,149 @@ var idb = (function () {
       return open().then(function (db) {
         if (!db) return null;
         return new Promise(function (res) {
-          try { var q = db.transaction('t').objectStore('t').get(k); q.onsuccess = function () { res(q.result || null); }; q.onerror = function () { res(null); }; }
+          try { var q = db.transaction('t').objectStore('t').get(k); q.onsuccess = function () { var v = q.result; res(v && Date.now() - v.t < TTL ? v.d : null); }; q.onerror = function () { res(null); }; }
           catch (e) { res(null); }
         });
       });
     },
-    set: function (k, v) { open().then(function (db) { if (db) try { db.transaction('t', 'readwrite').objectStore('t').put(v, k); } catch (e) { } }); }
+    set: function (k, d) { open().then(function (db) { if (db) try { db.transaction('t', 'readwrite').objectStore('t').put({ t: Date.now(), d: d }, k); } catch (e) { } }); }
   };
 })();
-
-function tileKeys(b, size) {
-  var out = [];
-  for (var y = Math.floor(b.getSouth() / size); y <= Math.floor(b.getNorth() / size); y++)
-    for (var x = Math.floor(b.getWest() / size); x <= Math.floor(b.getEast() / size); x++) out.push(x + '_' + y);
-  return out;
+function gunzipIfNeeded(u8) {
+  if (u8.length > 2 && u8[0] === 0x1f && u8[1] === 0x8b && window.DecompressionStream)
+    return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  return Promise.resolve(u8);
 }
-function tileBox(k, size) {
-  var a = k.split('_').map(Number), f = function (v) { return v.toFixed(6); };
-  return [a[1] * size, a[0] * size, (a[1] + 1) * size, (a[0] + 1) * size].map(f).join(',');
-}
-var ROAD_TAGS = { highway: 1, name: 1, 'name:es': 1, ref: 1, oneway: 1, junction: 1, width: 1, service: 1, footway: 1, railway: 1, waterway: 1, tunnel: 1, covered: 1, area: 1, indoor: 1 };
-function compactRoads(j) {
-  var ways = [], need = new Set(), out = [], els = j.elements || [];
-  els.forEach(function (e) {
-    if (e.type !== 'way' || !e.nodes) return;
-    var t = {}; for (var k in (e.tags || {})) if (ROAD_TAGS[k]) t[k] = e.tags[k];
-    if (!C.acceptWay(t)) return;
-    ways.push({ type: 'way', id: e.id, nodes: e.nodes, tags: t });
-    e.nodes.forEach(function (n) { need.add(n); });
-  });
-  els.forEach(function (e) { if (e.type === 'node' && need.has(e.id)) out.push({ type: 'node', id: e.id, lat: +e.lat.toFixed(7), lon: +e.lon.toFixed(7) }); });
-  return out.concat(ways);
-}
-function compactLots(j) {
-  var out = [];
-  (j.elements || []).forEach(function (e) {
-    var t = {}; for (var k in (e.tags || {})) if (/^(building|building:levels|name|addr:street|addr:housenumber)$/.test(k)) t[k] = e.tags[k];
-    if (e.type === 'node') { if (t['addr:housenumber']) out.push({ type: 'node', id: e.id, lat: e.lat, lon: e.lon, tags: t }); }
-    else if (e.type === 'way' && e.geometry) out.push({ type: 'way', id: e.id, tags: t, geometry: e.geometry.map(function (g) { return g && { lat: +g.lat.toFixed(7), lon: +g.lon.toFixed(7) }; }) });
-  });
-  return out;
-}
-
-/* Cola de cuadrículas: baja primero la del centro, de una en una, sin cancelar lo que ya está en camino. */
-function makeTiles(o) {
-  var st = { done: new Set(), queue: [], busy: null, err: null, errAt: 0, data: new Map(), force: new Set() };
-  var rbT;
-  function rebuild() { clearTimeout(rbT); rbT = setTimeout(function () { o.rebuild(Array.from(st.data.values())); }, 30); }
-  st.update = function (force) {
-    if (!settings[o.setting] || map.getZoom() < o.minZoom) { st.queue = []; return; }
-    if (!force && st.err && Date.now() - st.errAt < 15000) return;
-    var c = map.getCenter(), view = map.getBounds().pad(0.1), all = tileKeys(view, o.size);
-    if (st.done.size + all.length > o.max) {                 // memoria: olvidar zonas lejanas
-      var keep = new Set(all); st.done.forEach(function (k) { if (!keep.has(k)) st.done.delete(k); });
-      st.data.clear(); all.forEach(function (k) { st.done.delete(k); });
-    }
-    var keys = all.filter(function (k) { return !st.done.has(k) && k !== st.busy; });
-    keys.sort(function (a, b) {
-      var pa = a.split('_'), pb = b.split('_');
-      return Math.hypot((+pa[0] + 0.5) * o.size - c.lng, (+pa[1] + 0.5) * o.size - c.lat) - Math.hypot((+pb[0] + 0.5) * o.size - c.lng, (+pb[1] + 0.5) * o.size - c.lat);
+var SOURCES = [
+  { id: 'ofm', label: 'OpenFreeMap', tpl: null, init: function () {
+      var s = this, c = store.get('ofmTpl', null);
+      if (s.tpl) return Promise.resolve();
+      if (c && Date.now() - c.t < 864e5) { s.tpl = c.u; return Promise.resolve(); }
+      return fetchTO('https://tiles.openfreemap.org/planet', 12000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (j) { if (!j.tiles || !j.tiles[0]) throw new Error('TileJSON sin mosaicos'); s.tpl = j.tiles[0]; store.set('ofmTpl', { t: Date.now(), u: s.tpl }); })
+        .catch(function (e) { if (c) { s.tpl = c.u; return; } throw e; });
+    } },
+  { id: 'vts', label: 'VersaTiles', tpl: 'https://tiles.versatiles.org/tiles/osm/{z}/{x}/{y}', init: function () { return Promise.resolve(); } },
+  { id: 'op', label: 'Overpass' }
+];
+var srcPref = 0;
+function loadVector(s, x, y, force) {
+  var key = 'v:' + s.id + ':' + x + '/' + y;
+  return (force ? Promise.resolve(null) : idb.get(key)).then(function (hit) {
+    if (hit) { diag.cached++; return hit; }
+    return s.init().then(function () {
+      var t0 = Date.now(), url = s.tpl.replace('{z}', 14).replace('{x}', x).replace('{y}', y);
+      return fetchTO(url, 20000).then(function (r) {
+        if (r.status === 204) return new Uint8Array(0);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer().then(function (b) { return gunzipIfNeeded(new Uint8Array(b)); });
+      }).then(function (u8) { diag.net++; diag.ms = Date.now() - t0; idb.set(key, u8); return u8; });
     });
-    st.queue = keys; if (force) st.err = null;
-    st.pump();
-  };
-  st.reload = function () {
-    tileKeys(map.getBounds().pad(0.1), o.size).forEach(function (k) { st.done.delete(k); st.force.add(k); });
-    st.err = null; st.update(true);
-  };
-  st.pump = function () {
-    if (st.busy || !st.queue.length || (o.after && o.after.busy)) { status(true); return; }
-    var k = st.queue.shift(), ck = o.kind + ':' + k, skipCache = st.force.has(k);
-    st.busy = k; status();
-    (skipCache ? Promise.resolve(null) : idb.get(ck)).then(function (hit) {
-      if (hit && hit.j && Date.now() - hit.t < TTL) { diag.cached++; return hit.j; }
-      return overpass(o.query(tileBox(k, o.size))).then(function (j) { var c = o.compact(j); idb.set(ck, { t: Date.now(), j: c }); return c; });
-    }).then(function (els) {
-      st.force.delete(k); st.done.add(k); st.err = null;
-      els.forEach(function (e) { st.data.set(e.type[0] + e.id, e); });
-      rebuild();
-    }).catch(function (e) {
-      st.err = e; st.errAt = Date.now(); st.queue = []; console.warn(o.kind, e);
-    }).then(function () {
-      st.busy = null; st.pump();
-      if (st.next) st.next.pump();
+  }).then(function (u8) {
+    var layers = u8.length ? C.decodeMVT(u8, C.VT_LAYERS) : {};
+    if (u8.length && !Object.keys(layers).length) throw new Error('mosaico sin capas');
+    return C.extractTile(layers, x, y);
+  });
+}
+var Q_ALL = function (bb) {
+  return '[out:json][timeout:40];(' +
+    'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|pedestrian|road)$"](' + bb + ');' +
+    'way["highway"~"^(service|footway|path|steps|track)$"]["name"](' + bb + ');' +
+    'way["railway"~"^(rail|light_rail|tram|narrow_gauge)$"](' + bb + ');way["waterway"~"^(river|canal)$"](' + bb + '););out body qt;>;out skel qt;' +
+    '(way["building"](' + bb + ');node["addr:housenumber"](' + bb + '););out geom qt;';
+};
+function loadOverpass(x, y, force) {
+  var key = 'o:' + x + '/' + y, E = C.EXT;
+  return (force ? Promise.resolve(null) : idb.get(key)).then(function (hit) {
+    if (hit) { diag.cached++; return hit; }
+    var nw = C.gToLL(x * E, y * E), se = C.gToLL((x + 1) * E, (y + 1) * E), t0 = Date.now();
+    var bb = [se[0], nw[1], nw[0], se[1]].map(function (v) { return v.toFixed(6); }).join(',');
+    return overpass(Q_ALL(bb)).then(function (j) {
+      var keep = /^(highway|name|name:es|ref|oneway|junction|width|service|footway|railway|waterway|tunnel|covered|area|indoor|building|building:levels|addr:street|addr:housenumber)$/;
+      var els = (j.elements || []).map(function (e) {
+        var o = { type: e.type, id: e.id };
+        if (e.lat != null) { o.lat = e.lat; o.lon = e.lon; }
+        if (e.nodes) o.nodes = e.nodes; if (e.geometry) o.geometry = e.geometry;
+        if (e.tags) { o.tags = {}; for (var k in e.tags) if (keep.test(k)) o.tags[k] = e.tags[k]; }
+        return o;
+      });
+      diag.net++; diag.ms = Date.now() - t0; idb.set(key, els); return els;
     });
-  };
-  return st;
+  }).then(function (els) {
+    var d = C.extractOverpass(els.filter(function (e) { return !e.geometry; }), [x * E, y * E, (x + 1) * E, (y + 1) * E]);
+    var L2 = C.buildLots({ elements: els.filter(function (e) { return e.geometry || (e.type === 'node' && e.tags); }) });
+    d.lots = L2.lots; d.numsLL = L2.nums; return d;
+  });
+}
+function loadTile(x, y, force) {
+  var i = 0;
+  function attempt() {
+    if (i >= SOURCES.length) return Promise.reject(new Error(Object.keys(diag.errs).map(function (k) { return k + ': ' + diag.errs[k]; }).join(' · ') || 'sin datos'));
+    var s = SOURCES[(srcPref + i) % SOURCES.length]; i++;
+    var p = s.id === 'op' ? loadOverpass(x, y, force) : loadVector(s, x, y, force);
+    return p.then(function (d) { srcPref = SOURCES.indexOf(s); diag.src = s.label; delete diag.errs[s.label]; d.src = s.id; return d; },
+      function (e) { diag.errs[s.label] = errText(e); console.warn(s.label, e); return attempt(); });
+  }
+  return attempt();
 }
 
+var tiles = { data: new Map(), busy: new Set(), queue: [], err: null, errAt: 0, force: new Set() };
+function neededTiles() {
+  var b = map.getBounds().pad(0.15), a = C.tileOf(b.getNorth(), b.getWest(), 14), z = C.tileOf(b.getSouth(), b.getEast(), 14), c = map.getCenter(), cg = C.llToG(c.lat, c.lng), out = [];
+  for (var x = a[0]; x <= z[0]; x++) for (var y = a[1]; y <= z[1]; y++) out.push(x + '/' + y);
+  return out.sort(function (k1, k2) {
+    var p = k1.split('/'), q = k2.split('/'), E = C.EXT;
+    return Math.hypot((+p[0] + 0.5) * E - cg[0], (+p[1] + 0.5) * E - cg[1]) - Math.hypot((+q[0] + 0.5) * E - cg[0], (+q[1] + 0.5) * E - cg[1]);
+  });
+}
+function updateTiles(force) {
+  if ((!settings.blocks && !settings.lots) || map.getZoom() < Z_BLOCKS) { tiles.queue = []; status(); return; }
+  if (!force && tiles.err && Date.now() - tiles.errAt < 15000) return;
+  var need = neededTiles(), keep = new Set(need);
+  if (tiles.data.size + need.length > MAX_TILES) tiles.data.forEach(function (_, k) { if (!keep.has(k)) tiles.data.delete(k); });
+  tiles.queue = need.filter(function (k) { return !tiles.data.has(k) && !tiles.busy.has(k); });
+  if (force) tiles.err = null;
+  pumpTiles(); status();
+}
+function reloadTiles() { neededTiles().forEach(function (k) { tiles.data.delete(k); tiles.force.add(k); }); diag.errs = {}; srcPref = 0; updateTiles(true); }
+function pumpTiles() {
+  while (tiles.busy.size < 2 && tiles.queue.length) (function (k) {
+    tiles.busy.add(k);
+    var xy = k.split('/').map(Number), force = tiles.force.has(k);
+    loadTile(xy[0], xy[1], force).then(function (d) {
+      tiles.force.delete(k); tiles.data.set(k, d); tiles.err = null; scheduleRebuild();
+    }, function (e) { tiles.err = e; tiles.errAt = Date.now(); tiles.queue = []; })
+      .then(function () { tiles.busy.delete(k); pumpTiles(); status(true); });
+  })(tiles.queue.shift());
+}
+var rbT;
+function scheduleRebuild() { clearTimeout(rbT); rbT = setTimeout(rebuild, 40); }
+function rebuild() {
+  var list = Array.from(tiles.data.values()), t0 = Date.now();
+  try {
+    osm.blocks = C.buildBlocks({
+      rects: list.map(function (d) { return d.rect; }),
+      roads: [].concat.apply([], list.map(function (d) { return d.roads; })),
+      names: [].concat.apply([], list.map(function (d) { return d.names; })),
+      water: [].concat.apply([], list.map(function (d) { return d.water; }))
+    });
+  } catch (e) { console.error(e); diag.errs['Cálculo'] = errText(e); }
+  var vt = C.lotsFromTiles(list.filter(function (d) { return !d.lots; })), seen = new Set();
+  osm.lots = vt.lots; osm.nums = vt.nums;
+  list.forEach(function (d) {
+    if (!d.lots) return;
+    d.lots.forEach(function (l) { if (!seen.has(l.id)) { seen.add(l.id); osm.lots.push(l); } });
+    osm.nums = osm.nums.concat(d.numsLL);
+  });
+  diag.calc = Date.now() - t0;
+  drawBlocks(); drawLots(); status(true);
+}
 var osm = { blocks: [], lots: [], nums: [] };
 var gBlocks = L.layerGroup(), gLots = L.layerGroup(), gLabels = L.layerGroup().addTo(map), gSel = L.layerGroup().addTo(map), gPin = L.layerGroup().addTo(map);
-var roads = makeTiles({ kind: 'r', setting: 'blocks', minZoom: Z_BLOCKS, size: 0.012, max: 30, query: Q_ROADS, compact: compactRoads,
-  rebuild: function (els) { osm.blocks = C.buildBlocks({ elements: els }); drawBlocks(); status(true); } });
-var lotsL = makeTiles({ kind: 'b', setting: 'lots', minZoom: Z_LOTS, size: 0.006, max: 40, query: Q_LOTS, compact: compactLots, after: roads,
-  rebuild: function (els) { var r = C.buildLots({ elements: els }); osm.lots = r.lots; osm.nums = r.nums; drawLots(); status(true); } });
-roads.next = lotsL;
 
 function drawBlocks() {
   gBlocks.clearLayers(); var s = sty().block;
-  if (settings.blocks) osm.blocks.forEach(function (b) { b.layer = L.polygon(b.ring, s); gBlocks.addLayer(b.layer); });
+  if (settings.blocks) osm.blocks.forEach(function (b) { b.layer = L.polygon([b.ring].concat(b.holes || []), s); gBlocks.addLayer(b.layer); });
   drawLabels();
 }
 function drawLots() {
@@ -859,16 +513,11 @@ function visibility() {
 function status(done) {
   var z = map.getZoom();
   if ((settings.blocks || settings.lots) && z < Z_BLOCKS) return chip('Acércate para ver manzanas y lotes', '', true);
-  var wantLots = settings.lots && z >= Z_LOTS;
-  var rb = settings.blocks && (roads.busy || roads.queue.length), lb = wantLots && (lotsL.busy || lotsL.queue.length);
-  if (rb || lb) {
-    var n = (rb ? roads.queue.length + (roads.busy ? 1 : 0) : 0) + (lb ? lotsL.queue.length + (lotsL.busy ? 1 : 0) : 0);
-    return chip('<span class="spin"></span>Cargando ' + (rb ? 'manzanas' : 'lotes') + (n > 1 ? ' (faltan ' + n + ' zonas)' : '') + '…' +
-      (diag.slow ? ' servidor lento, probando otro' : ''), '', true);
-  }
-  if ((roads.err && settings.blocks) || (lotsL.err && wantLots)) {
-    chip('No se pudo descargar OpenStreetMap. <button id="retryBtn">Reintentar</button>', 'err', true);
-    $('#retryBtn').onclick = function () { roads.update(true); lotsL.update(true); };
+  var n = tiles.busy.size + tiles.queue.length;
+  if (n) return chip('<span class="spin"></span>Cargando manzanas y lotes' + (n > 1 ? ' (faltan ' + n + ' zonas)' : '') + '…' + (diag.slow ? ' servidor lento, probando otro' : ''), '', true);
+  if (tiles.err && (settings.blocks || settings.lots)) {
+    chip('No se pudo descargar el mapa de calles. <button id="retryBtn">Reintentar</button>', 'err', true);
+    $('#retryBtn').onclick = function () { updateTiles(true); };
     return;
   }
   if (!done) return chip('');
@@ -1003,7 +652,7 @@ function hitBlock(ll) {
   for (var i = 0; i < osm.blocks.length; i++) {
     var b = osm.blocks[i], bb = b.bb;
     if (ll.lat < bb[0] || ll.lat > bb[2] || ll.lng < bb[1] || ll.lng > bb[3]) continue;
-    if (C.pointInRingLL(ll.lat, ll.lng, b.ring)) return b;
+    if (C.pointInRingLL(ll.lat, ll.lng, b.ring) && !(b.holes || []).some(function (h) { return C.pointInRingLL(ll.lat, ll.lng, h); })) return b;
   }
   return null;
 }
@@ -1068,7 +717,7 @@ function renderInfo() {
   if (s.lot) {
     var t = s.lot.tags, adr = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
     h += '<div class="sec"><span class="badge">Lote / construcción (OSM)</span>' + kv([
-      ['Área', fmtArea(s.lot.area)], ['Perímetro', fmtLen(s.lot.perimeter)], ['Dirección', adr], ['Nombre', t.name],
+      ['Área aprox.', fmtArea(s.lot.area)], ['Perímetro', fmtLen(s.lot.perimeter)], ['Número', t['addr:street'] ? null : t['addr:housenumber']], ['Dirección', t['addr:street'] ? adr : null], ['Nombre', t.name],
       ['Tipo', BTYPES[t.building] != null ? BTYPES[t.building] : t.building], ['Pisos', t['building:levels']]]) + '</div>';
   }
   if (s.blk) {
@@ -1092,7 +741,7 @@ function onTap(ll, opts) {
   var catOn = catReady() && map.getZoom() >= Z_SHOW;
   info = { ll: ll, lot: lot, blk: blk, cat: catOn ? 'loading' : null, catOn: catOn, addr: undefined, title: opts.title, badge: opts.badge };
   var s = sty();
-  if (blk) L.polygon(blk.ring, s.sel).addTo(gSel);
+  if (blk) L.polygon([blk.ring].concat(blk.holes || []), s.sel).addTo(gSel);
   if (lot) L.polygon(lot.ring, Object.assign({}, s.sel, { weight: 3 })).addTo(gSel);
   L.marker(ll, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'pin', iconSize: [0, 0], html: '<i></i>' }) }).addTo(gPin);
   renderInfo(); keepVisible(ll);
@@ -1110,7 +759,10 @@ function keepVisible(ll) {
   if (p.y > visH - 20 || p.y < top) map.panBy([0, p.y - Math.max(top + 40, visH * 0.55)]);
 }
 function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('sheet-open'); gSel.clearLayers(); gPin.clearLayers(); info = null; tapSeq++; }
+var APP = window.AndroidApp || null;
+function openExt(url) { if (APP && APP.openExternal) APP.openExternal(url); else window.open(url, '_blank', 'noopener'); }
 function copyText(t) {
+  if (APP && APP.copy) { APP.copy(t); toast('Copiado: ' + t); return; }
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t).then(function () { toast('Copiado: ' + t); }, function () { fallbackCopy(t); });
   fallbackCopy(t);
 }
@@ -1123,11 +775,12 @@ $('#sheet').addEventListener('click', function (e) {
   var b = e.target.closest('[data-act]'); if (!b || !info) return;
   var ll = info.ll, txt = ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6);
   if (b.dataset.act === 'copy') copyText(txt);
-  if (b.dataset.act === 'gmaps') window.open(gmapsUrl(ll), '_blank', 'noopener');
+  if (b.dataset.act === 'gmaps') openExt(gmapsUrl(ll));
   if (b.dataset.act === 'share') {
-    var web = /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#19/' + ll.lat.toFixed(6) + '/' + ll.lng.toFixed(6) : gmapsUrl(ll);
+    var web = !APP && /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#19/' + ll.lat.toFixed(6) + '/' + ll.lng.toFixed(6) : gmapsUrl(ll);
     var title = ($('#sheet h2') || {}).textContent || 'Ubicación';
-    if (navigator.share) navigator.share({ title: title, text: title + ' — ' + txt, url: web }).catch(function () { });
+    if (APP && APP.share) APP.share(title, title + ' — ' + txt + '\n' + web);
+    else if (navigator.share) navigator.share({ title: title, text: title + ' — ' + txt, url: web }).catch(function () { });
     else copyText(web);
   }
 });
@@ -1155,14 +808,14 @@ function renderPanel() {
       '<label class="sw"><input type="checkbox" data-set="' + r[0] + '"' + (settings[r[0]] ? ' checked' : '') + ' aria-label="' + esc(r[1]) + '"><i></i></label></div>';
   }).join('');
   $('#layerRows').innerHTML = h;
-  $('#osmDiag').textContent = diag.host ? 'OpenStreetMap: ' + diag.host + ' respondió en ' + NF1.format(diag.ms / 1000) + ' s · ' + diag.net + ' zonas descargadas, ' + diag.cached + ' desde la memoria del teléfono.' : (diag.cached ? diag.cached + ' zonas cargadas desde la memoria del teléfono.' : '');
+  var er = Object.keys(diag.errs).map(function (k) { return k + ': ' + diag.errs[k]; }).join(' · ');
+  $('#osmDiag').textContent = (diag.src ? 'Datos de calles: ' + diag.src + ' · ' + diag.net + ' zonas descargadas' + (diag.net ? ' (última en ' + NF1.format(diag.ms / 1000) + ' s)' : '') + ', ' + diag.cached + ' desde la memoria del teléfono' + (diag.calc != null ? ' · cálculo ' + diag.calc + ' ms' : '') + '.' : 'Datos de calles: aún sin descargar.') + (er ? ' Errores: ' + er : '');
   var cr = $('#catRetry'); if (cr) cr.onclick = function () { CAT_GROUPS.forEach(function (g) { if (g.state === 'fail') detectGroup(g); }); };
 }
 $('#layerRows').addEventListener('change', function (e) {
   var k = e.target.dataset.set; if (!k) return;
   settings[k] = e.target.checked; saveSettings();
-  if (k === 'blocks') { drawBlocks(); if (settings.blocks) roads.update(true); }
-  if (k === 'lots') { drawLots(); if (settings.lots) lotsL.update(true); }
+  if (k === 'blocks' || k === 'lots') { if (settings[k]) updateTiles(true); rebuild(); }
   if (k === 'nums' || k === 'labels') drawLabels();
   if (k === 'catastro') { if (settings.catastro) startCatastro(); catLayersVisibility(); }
   visibility(); renderPanel(); status(true);
@@ -1171,7 +824,7 @@ function openPanel() { renderPanel(); $('#panel').hidden = false; document.body.
 function closePanel() { if ($('#panel').hidden) return; $('#panel').hidden = true; if ($('#sheet').hidden) document.body.classList.remove('sheet-open'); }
 $('#layersBtn').onclick = openPanel;
 $('#menuBtn').onclick = function () { $('#panel').hidden ? openPanel() : closePanel(); };
-$('#reloadBtn').onclick = function () { revCache.clear(); closePanel(); roads.reload(); lotsL.reload(); startCatastro(); };
+$('#reloadBtn').onclick = function () { revCache.clear(); closePanel(); reloadTiles(); startCatastro(); };
 document.querySelectorAll('[data-base]').forEach(function (b) { b.onclick = function () { setBase(b.dataset.base); }; });
 
 /* ---------- búsqueda ---------- */
@@ -1273,7 +926,7 @@ map.on('click', function (e) {
 });
 map.on('contextmenu', function (e) { if (!meas.on) onTap(e.latlng); });
 var mvT;
-function refresh() { visibility(); roads.update(); lotsL.update(); drawLabels(); status(true); }
+function refresh() { visibility(); updateTiles(); drawLabels(); status(true); }
 map.on('moveend', function () {
   var c = map.getCenter(), z = map.getZoom();
   store.set('view', { z: z, lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6) });
@@ -1281,12 +934,20 @@ map.on('moveend', function () {
   clearTimeout(mvT); mvT = setTimeout(refresh, 350);
 });
 map.on('zoomend', visibility);
-map.attributionControl.addAttribution('Manzanas y lotes: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>');
+map.attributionControl.addAttribution('Manzanas y lotes: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · OpenFreeMap');
+window.__mzBack = function () {
+  if (!$('#results').hidden) { hideResults(); return true; }
+  if (!$('#panel').hidden) { closePanel(); return true; }
+  if (!$('#sheet').hidden) { closeSheet(); return true; }
+  if (meas.on) { measSet(false); return true; }
+  return false;
+};
+document.addEventListener('click', function (e) { var a = e.target.closest('a[href^="http"]'); if (a && APP) { e.preventDefault(); openExt(a.href); } });
 
 setBase(settings.base);
 if (settings.catastro) startCatastro();
 refresh();
-window.__mz = { map: map, osm: osm, settings: settings, onTap: onTap, CAT_GROUPS: CAT_GROUPS };
+window.__mz = { map: map, osm: osm, settings: settings, onTap: onTap, CAT_GROUPS: CAT_GROUPS, tiles: tiles, diag: diag };
 })();
 </script>
 </body>

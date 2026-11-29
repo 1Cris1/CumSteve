@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'pe.mapa.manzanas'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'pe.mapa.manzanas'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // Firma de depuración del proyecto (contraseña pública "android"), para que las
+    // nuevas versiones se instalen encima de la anterior sin desinstalar.
+    signingConfigs {
+        proyecto {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.proyecto }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.proyecto
+        }
+    }
+
+    // La página del mapa (carpeta /mapa del repositorio) va dentro de la app.
+    sourceSets {
+        main { assets.srcDirs = ['src/main/assets', '../../mapa'] }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+}
