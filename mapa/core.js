@@ -393,6 +393,92 @@ function buildLots(osm) {
   return { lots: lots, nums: nums };
 }
 
+
+/* ---------- LOTES ESTIMADOS: dividir cada manzana en lotes rectos (como una lotización) ----------
+   Una fila de lotes si la manzana es angosta, dos filas espalda con espalda si es ancha. La cantidad de lotes por
+   fila sale de las construcciones que hay en ella. Es una ESTIMACIÓN: no son los linderos oficiales. */
+function hull(P) {
+  var p = P.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+  if (p.length < 3) return p;
+  var cr = function (o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }, lo = [], up = [];
+  p.forEach(function (q) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); });
+  for (var i = p.length - 1; i >= 0; i--) { var q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function frameOf(P, ang) {
+  var c = Math.cos(-ang), s = Math.sin(-ang), b = [Infinity, Infinity, -Infinity, -Infinity];
+  P.forEach(function (q) { var x = q[0] * c - q[1] * s, y = q[0] * s + q[1] * c; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; });
+  return { ang: ang, x0: b[0], y0: b[1], x1: b[2], y1: b[3] };
+}
+function minRect(P) {                       // rectángulo de área mínima (eje largo = x)
+  var h = hull(P), best = null;
+  for (var i = 0; i < h.length; i++) {
+    var a = h[i], b = h[(i + 1) % h.length], f = frameOf(h, Math.atan2(b[1] - a[1], b[0] - a[0]));
+    if (!best || (f.x1 - f.x0) * (f.y1 - f.y0) < (best.x1 - best.x0) * (best.y1 - best.y0)) best = f;
+  }
+  if (best && best.x1 - best.x0 < best.y1 - best.y0) best = frameOf(h, best.ang + Math.PI / 2);
+  return best;
+}
+function subdivideBlocks(blocks, buildings, opt) {
+  opt = opt || {};
+  var CL = root.ClipperLib; if (!CL || !blocks.length) return [];
+  var out = [], cell = 0.002, grid = new Map();
+  blocks.forEach(function (b, i) {
+    for (var a = Math.floor(b.bb[0] / cell); a <= Math.floor(b.bb[2] / cell); a++) for (var o = Math.floor(b.bb[1] / cell); o <= Math.floor(b.bb[3] / cell); o++) {
+      var k = a + ',' + o, l = grid.get(k); if (!l) grid.set(k, l = []); l.push(i);
+    }
+  });
+  var per = blocks.map(function () { return []; });
+  (buildings || []).forEach(function (l) {
+    var c = l.center, cand = grid.get(Math.floor(c[0] / cell) + ',' + Math.floor(c[1] / cell)) || [];
+    for (var j = 0; j < cand.length; j++) {
+      var b = blocks[cand[j]];
+      if (c[0] < b.bb[0] || c[0] > b.bb[2] || c[1] < b.bb[1] || c[1] > b.bb[3] || !pointInRingLL(c[0], c[1], b.ring)) continue;
+      per[cand[j]].push(l); break;
+    }
+  });
+  blocks.forEach(function (b, bi) {
+    b.parcels = [];
+    var bl = per[bi], built = 0; bl.forEach(function (l) { built += l.area; });
+    if (!bl.length || built / b.area < (opt.minCover || 0.08)) return;          // parque, terreno libre: no se divide
+    var lat0 = b.label[0], lng0 = b.label[1], kx = Math.cos(lat0 * D2R) * 111320, ky = 110574;
+    var toXY = function (c) { return [(c[1] - lng0) * kx, (c[0] - lat0) * ky]; }, toLL = function (q) { return [lat0 + q[1] / ky, lng0 + q[0] / kx]; };
+    var ring = b.ring.map(toXY), F = minRect(ring); if (!F) return;
+    var L = F.x1 - F.x0, Dp = F.y1 - F.y0, rows = Dp > 34 ? 2 : 1, cs = Math.cos(F.ang), sn = Math.sin(F.ang);
+    var rot = function (q) { var c = Math.cos(-F.ang), s = Math.sin(-F.ang); return [q[0] * c - q[1] * s, q[0] * s + q[1] * c]; };
+    var unrot = function (x, y) { return [x * cs - y * sn, x * sn + y * cs]; };
+    var S = function (q) { return { X: Math.round(q[0] * 100), Y: Math.round(q[1] * 100) }; };
+    var subj = [ring.map(S)].concat((b.holes || []).map(function (h) { return h.map(toXY).map(S); }));
+    var rowCount = []; for (var r = 0; r < rows; r++) rowCount.push(0);
+    bl.forEach(function (l) { if (l.area < 25) return; var q = rot(toXY(l.center)), r2 = Math.min(rows - 1, Math.max(0, Math.floor((q[1] - F.y0) / (Dp / rows)))); rowCount[r2]++; });
+    var seq = [];
+    for (var r3 = 0; r3 < rows; r3++) {
+      var n = Math.max(rowCount[r3], Math.round(L / 14), 1); n = Math.min(n, Math.max(1, Math.floor(L / 5)));
+      var ya = F.y0 + r3 * Dp / rows, yb = F.y0 + (r3 + 1) * Dp / rows, cells = [];
+      for (var k = 0; k < n; k++) {
+        var xa = F.x0 + k * L / n, xb = F.x0 + (k + 1) * L / n, rect = [unrot(xa, ya), unrot(xb, ya), unrot(xb, yb), unrot(xa, yb)].map(S);
+        var c = new CL.Clipper(), sol = new CL.Paths();
+        c.AddPaths(subj, CL.PolyType.ptSubject, true); c.AddPath(rect, CL.PolyType.ptClip, true);
+        c.Execute(CL.ClipType.ctIntersection, sol, CL.PolyFillType.pftEvenOdd, CL.PolyFillType.pftNonZero);
+        var big = null, ba = 0;
+        sol.forEach(function (pth) { var A = Math.abs(CL.Clipper.Area(pth)) / 1e4; if (A > ba) { ba = A; big = pth; } });
+        if (!big || ba < 8) continue;
+        var pts = big.map(function (q) { return [q.X / 100, q.Y / 100]; });
+        cells.push({ pts: pts, area: ba, front: (xb - xa), depth: (yb - ya) });
+      }
+      if (r3 === 1) cells.reverse();                 // numeración alrededor de la manzana
+      seq = seq.concat(cells);
+    }
+    seq.forEach(function (cl, i) {
+      var ll = cl.pts.map(toLL), bb = [90, 180, -90, -180];
+      ll.forEach(function (q) { if (q[0] < bb[0]) bb[0] = q[0]; if (q[1] < bb[1]) bb[1] = q[1]; if (q[0] > bb[2]) bb[2] = q[0]; if (q[1] > bb[3]) bb[3] = q[1]; });
+      var p = { ring: ll, area: cl.area, perimeter: perim(cl.pts), front: cl.front, depth: cl.depth, est: i + 1, of: seq.length, blk: b, bb: bb, center: toLL(labelPoint(cl.pts)), tags: {} };
+      b.parcels.push(p); out.push(p);
+    });
+  });
+  return out;
+}
+
 /* ---------- utilidades lat/lng ---------- */
 function labelPointLL(ring) {
   var G = ring.map(function (c) { return llToG(c[0], c[1]); }), lp = labelPoint(G);
@@ -468,6 +554,6 @@ root.MZCore = {
   EXT: EXT, TZ: TZ, llToG: llToG, gToLL: gToLL, mpuAt: mpuAt, tileOf: tileOf,
   decodeMVT: decodeMVT, extractTile: extractTile, extractOverpass: extractOverpass, VT_LAYERS: VT_LAYERS,
   buildBlocks: buildBlocks, lotsFromTiles: lotsFromTiles, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
-  pointInRingLL: pointInRingLL, labelPointLL: labelPointLL, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords
+  pointInRingLL: pointInRingLL, labelPointLL: labelPointLL, subdivideBlocks: subdivideBlocks, _minRect: minRect, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords
 };
 })(typeof window !== 'undefined' ? window : globalThis);
