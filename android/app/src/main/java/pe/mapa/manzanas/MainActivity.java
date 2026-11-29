@@ -18,6 +18,13 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
 import androidx.webkit.WebViewAssetLoader;
 
 /** Muestra el mapa de manzanas y lotes (carpeta /mapa) dentro de la app. */
@@ -152,6 +159,35 @@ public class MainActivity extends Activity {
                 i.putExtra(Intent.EXTRA_TEXT, text);
                 startActivity(Intent.createChooser(i, "Compartir"));
             });
+        }
+
+        /** Plan C para servidores del Estado (https://*.gob.pe): descarga desde Java y devuelve el texto a la página. */
+        @JavascriptInterface
+        public void fetchText(final String id, final String url) {
+            new Thread(() -> {
+                String res;
+                boolean ok = false;
+                try {
+                    URL u = new URL(url);
+                    if (!"https".equals(u.getProtocol()) || !u.getHost().endsWith(".gob.pe")) throw new Exception("dirección no permitida");
+                    HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(40000);
+                    c.setRequestProperty("User-Agent", "ManzanasLotes/1.0 (Android)");
+                    int code = c.getResponseCode();
+                    InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while (in != null && (n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                    res = bo.toString("UTF-8");
+                    ok = code < 400;
+                } catch (Exception e) {
+                    res = String.valueOf(e.getMessage());
+                }
+                final String js = "window.__mzNative && window.__mzNative(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(res) + ")";
+                runOnUiThread(() -> web.evaluateJavascript(js, null));
+            }).start();
         }
 
         @JavascriptInterface

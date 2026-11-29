@@ -75,6 +75,8 @@ body.sheet-open .basebar,body.sheet-open .fabs{display:none}
 .lbl-L.d span{color:#ffd54a;text-shadow:0 0 3px #000,0 0 4px #000}
 .lbl-lt span{color:#1b1b1b;font-size:11px;font-weight:600;background:none;padding:0;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff}
 .lbl-lt.d span{color:#fff;text-shadow:0 0 2px #000,0 0 3px #000}
+.lbl-est span{color:#6b7280;font-size:10px;font-style:italic;font-weight:600;background:none;padding:0;text-shadow:0 0 2px #fff,0 0 2px #fff}
+.lbl-est.d span{color:#e5e7eb;text-shadow:0 0 2px #000,0 0 3px #000}
 .pin{width:0;height:0}
 .pin i{position:absolute;left:-9px;top:-9px;width:18px;height:18px;border-radius:50%;background:#1fb38c;border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5)}
 .me i{background:#2b7de9}
@@ -199,6 +201,8 @@ body.measuring .fabs{bottom:calc(140px + var(--sb))}
 <script>window.L || document.write('<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>');</script>
 <script src="vendor/clipper.min.js"></script>
 <script>window.ClipperLib || document.write('<script src="https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js"><\/script>');</script>
+<script src="vendor/pmtiles.js"></script>
+<script>window.pmtiles || document.write('<script src="https://cdn.jsdelivr.net/npm/pmtiles@4.3.0/dist/pmtiles.js"><\/script>');</script>
 <script src="core.js"></script>
 
 <!-- ================= APLICACIÓN ================= -->
@@ -284,7 +288,7 @@ function chip(html, cls, sticky) {
    2) Si ambos fallan, se consulta a Overpass.
    Todo lo descargado se guarda en el teléfono (14 días). */
 var Z_BLOCKS = 16, Z_LOTS = 17, Z_LABELS = 18, Z_SHOW = 15;
-var TTL = 14 * 864e5, MAX_TILES = 12;
+var TTL = 14 * 864e5, MAX_TILES = 9;
 var diag = { src: '', ms: 0, net: 0, cached: 0, errs: {}, slow: false };
 var OVERPASS = ['https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
@@ -432,7 +436,63 @@ function loadTile(x, y, force) {
   return attempt();
 }
 
-var tiles = { data: new Map(), busy: new Set(), queue: [], err: null, errAt: 0, force: new Set() };
+/* Construcciones de Overture Maps (Microsoft + Google + OpenStreetMap, licencia abierta): lotes aproximados en toda Lima */
+var OVT = { pm: null, rel: null };
+function ovtInit(refresh) {
+  if (OVT.pm && !refresh) return Promise.resolve(OVT.pm);
+  var c = refresh ? null : store.get('ovtRel', null);
+  var relP = (c && Date.now() - c.t < 7 * 864e5) ? Promise.resolve(c.r) :
+    fetchTO('https://stac.overturemaps.org/catalog.json', 12000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { if (!j.latest) throw new Error('sin versión'); store.set('ovtRel', { t: Date.now(), r: j.latest }); return j.latest; })
+      .catch(function () { return (c && c.r) || '2026-11-18.0'; });
+  return relP.then(function (rel) {
+    if (!window.pmtiles) throw new Error('falta pmtiles');
+    OVT.rel = rel; OVT.pm = new pmtiles.PMTiles('https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/' + rel + '/buildings.pmtiles');
+    return OVT.pm;
+  });
+}
+function loadOverture(x, y) {
+  var key = 'ovt:' + x + '/' + y;
+  return idb.get(key).then(function (hit) {
+    if (hit) return hit;
+    var get = function (refresh) { return ovtInit(refresh).then(function (pm) { return pm.getZxy(14, x, y); }); };
+    return get(false).catch(function () { return get(true); })        // versión borrada: buscar la más reciente
+      .then(function (r) { var u8 = r && r.data ? new Uint8Array(r.data) : new Uint8Array(0); idb.set(key, u8); return u8; });
+  }).then(function (u8) {
+    if (!u8.length) return [];
+    var L = C.decodeMVT(u8, { building: 1 });
+    return L.building ? C.extractTile({ building: L.building }, x, y).bld : [];
+  });
+}
+/* Numeración ESTIMADA de lotes dentro de cada manzana calculada (no oficial): en sentido antihorario desde el noroeste. */
+function numberLots() {
+  var cell = 0.002, grid = new Map();
+  osm.blocks.forEach(function (b, i) {
+    b.lotN = 0;
+    for (var a = Math.floor(b.bb[0] / cell); a <= Math.floor(b.bb[2] / cell); a++) for (var o = Math.floor(b.bb[1] / cell); o <= Math.floor(b.bb[3] / cell); o++) {
+      var k = a + ',' + o, l = grid.get(k); if (!l) grid.set(k, l = []); l.push(i);
+    }
+  });
+  var per = new Map();
+  osm.lots.forEach(function (l) {
+    l.est = null; l.blk = null;
+    if (l.area < 25) return;
+    var c = l.center, cand = grid.get(Math.floor(c[0] / cell) + ',' + Math.floor(c[1] / cell)) || [];
+    for (var j = 0; j < cand.length; j++) {
+      var b = osm.blocks[cand[j]];
+      if (c[0] < b.bb[0] || c[0] > b.bb[2] || c[1] < b.bb[1] || c[1] > b.bb[3] || !C.pointInRingLL(c[0], c[1], b.ring)) continue;
+      l.blk = b; var arr = per.get(b); if (!arr) per.set(b, arr = []); arr.push(l); break;
+    }
+  });
+  per.forEach(function (arr, b) {
+    var ang = function (l) { var t = Math.atan2(l.center[0] - b.label[0], l.center[1] - b.label[1]); return (t - 3 * Math.PI / 4 + 4 * Math.PI) % (2 * Math.PI); };
+    arr.sort(function (p, q) { return ang(p) - ang(q); });
+    arr.forEach(function (l, i) { l.est = i + 1; });
+    b.lotN = arr.length;
+  });
+}
+
+var tiles = { data: new Map(), busy: new Set(), queue: [], err: null, errAt: 0, force: new Set(), ovtBusy: 0 };
 function neededTiles() {
   var b = map.getBounds().pad(0.15), a = C.tileOf(b.getNorth(), b.getWest(), 14), z = C.tileOf(b.getSouth(), b.getEast(), 14), c = map.getCenter(), cg = C.llToG(c.lat, c.lng), out = [];
   for (var x = a[0]; x <= z[0]; x++) for (var y = a[1]; y <= z[1]; y++) out.push(x + '/' + y);
@@ -457,6 +517,10 @@ function pumpTiles() {
     var xy = k.split('/').map(Number), force = tiles.force.has(k);
     loadTile(xy[0], xy[1], force).then(function (d) {
       tiles.force.delete(k); tiles.data.set(k, d); tiles.err = null; scheduleRebuild();
+      if (settings.lots) { tiles.ovtBusy++; loadOverture(xy[0], xy[1]).then(function (bld) {
+        if (bld.length && tiles.data.get(k) === d) { d.bld = bld; d.lots = null; d.ovt = true; scheduleRebuild(); }
+        delete diag.errs['Overture'];
+      }, function (e) { diag.errs['Overture'] = errText(e); console.warn('Overture', e); }).then(function () { tiles.ovtBusy--; status(true); }); }
     }, function (e) { tiles.err = e; tiles.errAt = Date.now(); tiles.queue = []; })
       .then(function () { tiles.busy.delete(k); pumpTiles(); status(true); });
   })(tiles.queue.shift());
@@ -480,7 +544,9 @@ function rebuild() {
     d.lots.forEach(function (l) { if (!seen.has(l.id)) { seen.add(l.id); osm.lots.push(l); } });
     osm.nums = osm.nums.concat(d.numsLL);
   });
+  numberLots();
   diag.calc = Date.now() - t0;
+  diag.ovt = list.filter(function (d) { return d.ovt; }).length;
   drawBlocks(); drawLots(); status(true);
 }
 var osm = { blocks: [], lots: [], nums: [] };
@@ -488,12 +554,12 @@ var gBlocks = L.layerGroup(), gLots = L.layerGroup(), gLabels = L.layerGroup().a
 
 function drawBlocks() {
   gBlocks.clearLayers(); var s = sty().block;
-  if (settings.blocks) osm.blocks.forEach(function (b) { b.layer = L.polygon([b.ring].concat(b.holes || []), s); gBlocks.addLayer(b.layer); });
+  if (settings.blocks) osm.blocks.forEach(function (b) { b.layer = null; if (underOfficial(b.label[0], b.label[1])) return; b.layer = L.polygon([b.ring].concat(b.holes || []), s); gBlocks.addLayer(b.layer); });
   drawLabels();
 }
 function drawLots() {
   gLots.clearLayers(); var s = sty().lot;
-  if (settings.lots) osm.lots.forEach(function (l) { l.layer = L.polygon(l.ring, s); gLots.addLayer(l.layer); });
+  if (settings.lots) osm.lots.forEach(function (l) { l.layer = null; if (underOfficial(l.center[0], l.center[1])) return; l.layer = L.polygon(l.ring, s); gLots.addLayer(l.layer); });
   drawLabels();
 }
 function restyle() {
@@ -514,16 +580,15 @@ function drawLabels() {
   catLabels(map.getBounds().pad(0.1), d).forEach(function (q) {
     gLabels.addLayer(L.marker(q[0], { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: q[1], iconSize: [0, 0], html: '<span>' + esc(q[2]) + '</span>' }) }));
   });
-  if (settings.lots && settings.nums && z >= Z_LABELS) {
-    var m = 0;
-    var offLots = []; cat.feats.forEach(function (r) { if (r._kind === 'lot' && r.lt != null) offLots.push(r); });
-    osm.nums.forEach(function (h) {
-      if (m > 500 || !vb.contains([h.lat, h.lng])) return;
-      if (offLots.some(function (r) { return h.lat >= r.bb[0] && h.lat <= r.bb[2] && h.lng >= r.bb[1] && h.lng <= r.bb[3] && pipRings({ lat: h.lat, lng: h.lng }, r.rings); })) return;   // ya tiene número de lote oficial
-      m++;
-      gLabels.addLayer(L.marker([h.lat, h.lng], { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'lbl lbl-n' + d, iconSize: [0, 0], html: '<span>' + esc(h.num) + '</span>' }) }));
+  if (settings.lots && settings.nums && z >= 18.5) {
+    var e = 0;
+    osm.lots.forEach(function (l) {
+      if (e > 700 || !l.est || !vb.contains(l.center)) return;
+      if (hitCat({ lat: l.center[0], lng: l.center[1] }).length) return;   // ya tiene número oficial
+      e++; gLabels.addLayer(L.marker(l.center, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'lbl lbl-est' + d, iconSize: [0, 0], html: '<span>' + l.est + '</span>' }) }));
     });
   }
+
 }
 function visibility() {
   var z = map.getZoom();
@@ -535,6 +600,7 @@ function status(done) {
   var z = map.getZoom();
   if ((settings.blocks || settings.lots) && z < Z_BLOCKS) return chip('Acércate para ver manzanas y lotes', '', true);
   var n = tiles.busy.size + tiles.queue.length;
+  if (!n && tiles.ovtBusy && settings.lots) return chip('<span class="spin"></span>Cargando lotes…', '', true);
   if (n) return chip('<span class="spin"></span>Cargando manzanas y lotes' + (n > 1 ? ' (faltan ' + n + ' zonas)' : '') + '…' + (diag.slow ? ' servidor lento, probando otro' : ''), '', true);
   if (tiles.err && (settings.blocks || settings.lots)) {
     chip('No se pudo descargar el mapa de calles. <button id="retryBtn">Reintentar</button>', 'err', true);
@@ -552,8 +618,8 @@ function status(done) {
 var CAT_GROUPS = [
   { key: 'urb', label: 'Catastro urbano', urls: ['https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/CATASTRO_URBANO/MapServer'] },
   { key: 'for', label: 'Formalización (AA.HH., pueblos)', urls: [
-    'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/FORMALIZACION_WGS84/MapServer',
     'https://geo.serfor.gob.pe/geoservicios/rest/services/Integracion/Int_IDE_COFOPRI/MapServer',
+    'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/FORMALIZACION_WGS84/MapServer',
     'https://dportalgis.vivienda.gob.pe/dfdserver/rest/services/DGPPVU/COFOPRI/MapServer'] }
 ];
 CAT_GROUPS.forEach(function (g) { g.state = 'idle'; g.msg = ''; });
@@ -569,17 +635,35 @@ function jsonp(url, ms) {
     document.head.appendChild(s);
   });
 }
+var nativeCb = {}, nativeN = 0;
+window.__mzNative = function (id, ok, text) { var f = nativeCb[id]; delete nativeCb[id]; if (f) f(ok, text); };
+function nativeJSON(url, ms) {
+  return new Promise(function (res, rej) {
+    var id = 'n' + (++nativeN), t = setTimeout(function () { delete nativeCb[id]; rej(new Error('tiempo agotado')); }, ms);
+    nativeCb[id] = function (ok, text) {
+      clearTimeout(t);
+      if (!ok) return rej(new Error(text || 'error'));
+      try { var j = JSON.parse(text); if (j && j.error) return rej(new Error(j.error.message || 'error')); res(j); } catch (e) { rej(e); }
+    };
+    window.AndroidApp.fetchText(id, url);
+  });
+}
 function arcJSON(url, ms) {
   var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, ms);
   return fetch(url, { signal: ctl.signal }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) { clearTimeout(t); if (j && j.error) throw Object.assign(new Error(j.error.message || 'error'), { arc: true }); return j; })
-    .catch(function (e) { clearTimeout(t); if (e.arc) throw e; return jsonp(url, ms); });
+    .catch(function (e) {
+      clearTimeout(t); if (e.arc) throw e;
+      if (window.AndroidApp && window.AndroidApp.fetchText && /^https:\/\/[^/]+\.gob\.pe\//.test(url)) return nativeJSON(url, ms + 10000).catch(function () { return jsonp(url, ms); });
+      return jsonp(url, ms);
+    });
 }
 function findCatLayers(meta) {
   var leaf = (meta.layers || []).filter(function (l) { return !(l.subLayerIds && l.subLayerIds.length); });
   var lot = leaf.filter(function (l) { return /lote/i.test(l.name) && !/constru|edifica|habilit/i.test(l.name); });
   var mz = leaf.filter(function (l) { return /manzana|mzna/i.test(l.name); });
-  return { lot: lot.map(function (l) { return l.id; }), mz: mz.map(function (l) { return l.id; }) };
+  var pb = leaf.filter(function (l) { return /pueblo/i.test(l.name); })[0];
+  return { lot: lot.map(function (l) { return l.id; }), mz: mz.map(function (l) { return l.id; }), pueblo: pb ? pb.id : null };
 }
 function detectGroup(g, from) {
   g.state = 'detecting'; g.msg = 'Buscando servidor…'; renderPanel();
@@ -590,7 +674,7 @@ function detectGroup(g, from) {
     arcJSON(url + '?f=json', 12000).then(function (meta) {
       var ids = findCatLayers(meta);
       if (!ids.lot.length && !ids.mz.length) return next();
-      g.url = url; g.lotIds = ids.lot; g.mzIds = ids.mz; g.state = 'ok';
+      g.url = url; g.lotIds = ids.lot; g.mzIds = ids.mz; g.puebloId = ids.pueblo; g.state = 'ok';
       g.msg = 'Activo · ' + url.replace(/^https?:\/\/([^/]+).*\/([^/]+)\/MapServer$/, '$1 · $2');
       g.layer = new ArcDyn(url, ids.lot.concat(ids.mz));
       g.layer.on('fail', function () { if (g.state === 'ok') { g.msg = 'El servidor no devolvió la imagen (puede estar lento).'; renderPanel(); } });
@@ -647,7 +731,8 @@ function identifyCat(ll) {
   });
   return Promise.all(jobs).then(function (a) { return [].concat.apply([], a).sort(function (x, y) { return (x._kind === 'lot' ? 0 : 1) - (y._kind === 'lot' ? 0 : 1); }); });
 }
-var HIDE_F = /^(objectid|fid|shape|shape[._]?(area|len|length|leng)|st_area|st_length|globalid|gdb_|created_|last_edited|rotation|ruleid)/i;
+var HIDE_F = /^(objectid|fid|shape|shape[._]?(area|len|length|leng)|st_area|st_length|globalid|gdb_|created_|last_edited|rotation|ruleid|codi_user|fech_tran|fecdes|tip_fuente|flag_|id_dist|id_prov|id_dpto|id_plano|id_predio|id_pueblo_|id_mzna|id_lote|var_arance|tip_uso|tip_contig|tip_predio|area_gra_1|detalle_us|detalle_co)/i;
+var FIELD_ES = { NRO_MZNA: 'Manzana', NRO_LOTE: 'Lote', AREA_GRAFI: 'Área gráfica (m²)', AREA_INSCR: 'Área inscrita (m²)', DETALLE_US: 'Uso', DETALLE_CO: 'Contiguo', CUC: 'Código catastral (CUC)', ID_PUEBLO: 'Código de pueblo', EDIFICACIO: 'Edificación', ADJUDICATA: 'Adjudicatario', NOM_PUEBLO: 'Pueblo', SITUACION: 'Situación' };
 function goodVal(v) { return v != null && String(v).trim() !== '' && !/^(null|<null>|0000|-1)$/i.test(String(v).trim()); }
 function pickAttr(a, reMain, reCode) {
   var k;
@@ -664,8 +749,16 @@ function catTitle(r) {
   return r.value && goodVal(r.value) ? (r._kind === 'lot' ? 'Lote ' : 'Manzana ') + r.value : (r._kind === 'lot' ? 'Lote' : 'Manzana');
 }
 function catPlace(a) {
-  for (var k in a) if (/pueblo|urban|habil|nom_?pue|asent|aahh|sector_?nom|nombre/i.test(k) && goodVal(a[k]) && isNaN(+a[k])) return a[k];
+  for (var k in a) if (/pueblo|urban|habil|nom_?pue|asent|aahh|sector_?nom|nombre/i.test(k) && goodVal(a[k]) && isNaN(+a[k]) && !/^[A-Z]{2,5}-\d+$/.test(String(a[k]).trim())) return a[k];
   return '';
+}
+/* nombre del pueblo / AA.HH. a partir de su código (capa PUEBLOS de COFOPRI) */
+var pueblos = new Map();
+function puebloName(g, pid) {
+  var k = g.key + '|' + pid;
+  if (pueblos.has(k) || g.puebloId == null) return Promise.resolve(pueblos.get(k));
+  return arcJSON(g.url + '/' + g.puebloId + "/query?f=json&where=ID_PUEBLO%3D'" + encodeURIComponent(String(pid).replace(/'/g, '')) + "'&outFields=NOM_PUEBLO&returnGeometry=false&resultRecordCount=1", 12000)
+    .then(function (j) { var f = (j.features || [])[0], n = f && f.attributes && f.attributes.NOM_PUEBLO; pueblos.set(k, n || ''); return n; }, function () { return null; });
 }
 function ringsToLL(geom) { return (geom && geom.rings || []).map(function (r) { return r.map(function (c) { return [c[1], c[0]]; }); }); }
 
@@ -709,7 +802,7 @@ function addCatFeature(g, layerId, f) {
   rings[0].forEach(function (c) { if (c[0] < bb[0]) bb[0] = c[0]; if (c[1] < bb[1]) bb[1] = c[1]; if (c[0] > bb[2]) bb[2] = c[0]; if (c[1] > bb[3]) bb[3] = c[1]; });
   var kind = g.lotIds.indexOf(layerId) >= 0 ? 'lot' : 'mz';
   cat.feats.set(key, { _kind: kind, _group: g, attributes: a, rings: rings, bb: bb, center: C.labelPointLL(rings[0]),
-    mz: pickAttr(a, /mz|manz/i), lt: kind === 'lot' ? pickAttr(a, LOT_RE) : null, place: catPlace(a) });
+    mz: pickAttr(a, /mz|manz/i), lt: kind === 'lot' ? pickAttr(a, LOT_RE) : null, place: catPlace(a) || a.ID_PUEBLO || '', pid: a.ID_PUEBLO || null });
 }
 function catUpdate() {
   if (!catReady() || map.getZoom() < Z_CAT) { cat.queue = []; return; }
@@ -750,11 +843,23 @@ function drawCat() {
     mz: { color: d ? '#ffd54a' : '#1c2a80', weight: 1.7, opacity: 1, fill: false, renderer: rCat, interactive: false }
   };
   cat.feats.forEach(function (r) { gCat.addLayer(L.polygon(r.rings, st[r._kind])); });
+  indexCat();
+  if (cat.feats.size) { drawBlocks(); drawLots(); }
 }
+var catGrid = new Map(), CG = 0.001;
+function indexCat() {
+  catGrid = new Map();
+  cat.feats.forEach(function (r) {
+    for (var a = Math.floor(r.bb[0] / CG); a <= Math.floor(r.bb[2] / CG); a++) for (var o = Math.floor(r.bb[1] / CG); o <= Math.floor(r.bb[3] / CG); o++) {
+      var k = a + ',' + o, l = catGrid.get(k); if (!l) catGrid.set(k, l = []); l.push(r);
+    }
+  });
+}
+function underOfficial(lat, lng) { return settings.catastro && hitCat({ lat: lat, lng: lng }).length > 0; }
 function pipRings(ll, rings) { var ins = false; rings.forEach(function (rg) { if (C.pointInRingLL(ll.lat, ll.lng, rg)) ins = !ins; }); return ins; }
 function hitCat(ll) {
   var lot = null, mz = null;
-  cat.feats.forEach(function (r) {
+  (catGrid.get(Math.floor(ll.lat / CG) + ',' + Math.floor(ll.lng / CG)) || []).forEach(function (r) {
     if (ll.lat < r.bb[0] || ll.lat > r.bb[2] || ll.lng < r.bb[1] || ll.lng > r.bb[3] || !pipRings(ll, r.rings)) return;
     if (r._kind === 'lot') { if (!lot) lot = r; } else if (!mz) mz = r;
   });
@@ -838,8 +943,8 @@ function renderInfo() {
   if (Array.isArray(s.cat) && cat.length) {
     [catLot, catMz].filter(Boolean).forEach(function (r) {
       var a = r.attributes || {};
-      var rows = Object.keys(a).filter(function (k) { return !HIDE_F.test(k) && goodVal(a[k]); }).map(function (k) { return [k.replace(/_/g, ' '), a[k]]; });
-      var place = catPlace(a);
+      var rows = Object.keys(a).filter(function (k) { return !HIDE_F.test(k) && goodVal(a[k]); }).map(function (k) { return [FIELD_ES[k.toUpperCase()] || k.replace(/_/g, ' '), a[k]]; });
+      var place = (r.pid && pueblos.get(r._group.key + '|' + r.pid)) || catPlace(a);
       h += '<div class="sec"><span class="badge">' + (r._kind === 'lot' ? 'Lote oficial' : 'Manzana oficial') + ' · ' + esc(r._group.label) + '</span>' +
         (r === headCat ? '' : '<div class="big">' + esc(catTitle(r)) + '</div>') + (place ? '<div class="sub">' + esc(place) + '</div>' : '') +
         kv(rows.slice(0, 6)) + (rows.length > 6 ? '<details><summary>Ver todos los datos (' + rows.length + ')</summary>' + kv(rows.slice(6)) + '</details>' : '') + '</div>';
@@ -849,7 +954,8 @@ function renderInfo() {
   }
   if (s.lot) {
     var t = s.lot.tags, adr = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
-    h += '<div class="sec"><span class="badge">Lote / construcción (OSM)</span>' + kv([
+    h += '<div class="sec"><span class="badge">Lote aproximado (construcción)</span>' + kv([
+      ['Lote N° (estimado)', s.lot.est ? s.lot.est + ' de ' + s.lot.blk.lotN + ' en esta manzana' : null],
       ['Área aprox.', fmtArea(s.lot.area)], ['Perímetro', fmtLen(s.lot.perimeter)], ['Número', t['addr:street'] ? null : t['addr:housenumber']], ['Dirección', t['addr:street'] ? adr : null], ['Nombre', t.name],
       ['Tipo', BTYPES[t.building] != null ? BTYPES[t.building] : t.building], ['Pisos', t['building:levels']]]) + '</div>';
   }
@@ -862,7 +968,7 @@ function renderInfo() {
   }
   h += '<div class="sec"><span class="badge">Coordenadas</span>' + kv([['Lat, Lng', fmtLL(s.ll)], ['UTM WGS84', fmtUTM(s.ll)]]) + '</div>';
   h += '<div class="acts"><button class="btn pri" data-act="copy">Copiar coordenadas</button><button class="btn" data-act="gmaps">Cómo llegar</button><button class="btn" data-act="share">Compartir</button></div>';
-  if (s.blk || s.lot) h += '<p class="note">Medidas aproximadas, calculadas con OpenStreetMap. No reemplazan un plano catastral oficial.</p>';
+  if (s.blk || s.lot) h += '<p class="note">Medidas y numeración aproximadas (OpenStreetMap y Overture Maps). La numeración estimada no es la oficial y no reemplaza un plano catastral.</p>';
   var sh = $('#sheet'); sh.innerHTML = h; sh.hidden = false; document.body.classList.add('sheet-open');
 }
 function onTap(ll, opts) {
@@ -876,7 +982,10 @@ function onTap(ll, opts) {
   var s = sty();
   if (blk) L.polygon([blk.ring].concat(blk.holes || []), s.sel).addTo(gSel);
   if (lot) L.polygon(lot.ring, Object.assign({}, s.sel, { weight: 3 })).addTo(gSel);
-  if (local.length) L.polygon(local[0].rings, s.selCat).addTo(gSel);
+  if (local.length) {
+    L.polygon(local[0].rings, s.selCat).addTo(gSel);
+    if (local[0].pid) puebloName(local[0]._group, local[0].pid).then(function (n) { if (n && seq === tapSeq) renderInfo(); });
+  }
   L.marker(ll, { pane: 'labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'pin', iconSize: [0, 0], html: '<i></i>' }) }).addTo(gPin);
   renderInfo(); keepVisible(ll);
   reverse(ll).then(function (j) { if (seq === tapSeq) { info.addr = j; renderInfo(); } });
@@ -926,8 +1035,8 @@ document.addEventListener('click', function (e) {
 /* ---------- panel de capas ---------- */
 var LAYER_ROWS = [
   ['blocks', 'Manzanas', 'Calculadas con las calles de OpenStreetMap. Tócala para ver área, perímetro y calles.'],
-  ['lots', 'Lotes y construcciones', 'Huellas de construcciones mapeadas en OpenStreetMap (zoom 17+).'],
-  ['nums', 'Numeración de casas', 'Números de puerta registrados en OpenStreetMap (zoom 18+).'],
+  ['lots', 'Lotes aproximados', 'Construcciones de Overture Maps (Microsoft, Google y OpenStreetMap), en toda Lima (zoom 17+).'],
+  ['nums', 'Numeración estimada de lotes', 'Números en gris por manzana (zoom 18,5+). No es la numeración oficial.'],
   ['labels', 'Área sobre cada manzana calculada', 'Muestra los m² aproximados (zoom 18+).'],
   ['catastro', 'Catastro oficial COFOPRI', 'Letra de manzana y número de lote oficiales, donde COFOPRI los publicó.']
 ];
@@ -944,7 +1053,7 @@ function renderPanel() {
   }).join('');
   $('#layerRows').innerHTML = h;
   var er = Object.keys(diag.errs).map(function (k) { return k + ': ' + diag.errs[k]; }).join(' · ');
-  $('#osmDiag').textContent = (diag.src ? 'Datos de calles: ' + diag.src + ' · ' + diag.net + ' zonas descargadas' + (diag.net ? ' (última en ' + NF1.format(diag.ms / 1000) + ' s)' : '') + ', ' + diag.cached + ' desde la memoria del teléfono' + (diag.calc != null ? ' · cálculo ' + diag.calc + ' ms' : '') + '.' : 'Datos de calles: aún sin descargar.') + (er ? ' Errores: ' + er : '');
+  $('#osmDiag').textContent = (diag.src ? 'Datos de calles: ' + diag.src + ' · ' + diag.net + ' zonas descargadas' + (diag.net ? ' (última en ' + NF1.format(diag.ms / 1000) + ' s)' : '') + ', ' + diag.cached + ' desde la memoria del teléfono' + (diag.calc != null ? ' · cálculo ' + diag.calc + ' ms' : '') + (diag.ovt ? ' · lotes Overture ' + (OVT.rel || '') + ' en ' + diag.ovt + ' zonas' : '') + '.' : 'Datos de calles: aún sin descargar.') + (er ? ' Errores: ' + er : '');
   var cr = $('#catRetry'); if (cr) cr.onclick = function () { CAT_GROUPS.forEach(function (g) { if (g.state === 'fail') detectGroup(g); }); };
 }
 $('#layerRows').addEventListener('change', function (e) {
