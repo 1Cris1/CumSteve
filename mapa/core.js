@@ -128,7 +128,7 @@ function hwKind(kind, oneway, link) {
     case 'secondary': return oneway ? 7 : 10;
     case 'tertiary': return oneway ? 6 : 8;
     case 'residential': return 6;
-    case 'service': return 4;
+    case 'service': return 3.5;
     case 'pedestrian': return 3;
     case 'footway': return 1.5;
     case 'rail': return 5;
@@ -145,6 +145,8 @@ function kindOMT(t) {
   if (MAJOR_RE.test(c)) return c;
   if (c === 'minor' || c === 'busway') return 'residential';
   if (c === 'path' && s === 'pedestrian') return 'pedestrian';
+  if (c === 'path' && /^(footway|path|steps)$/.test(s || '')) return 'footway';
+  if (c === 'service' && !/^(driveway|parking_aisle|drive-through)$/.test(t.service || '')) return 'service';
   if (c === 'rail' && /^(rail|light_rail|tram|narrow_gauge)$/.test(s || 'rail')) return 'rail';
   return null;
 }
@@ -155,6 +157,8 @@ function kindSB(t) {
   if (MAJOR_RE.test(k)) return k;
   if (/^(unclassified|residential|living_street|road|busway)$/.test(k)) return 'residential';
   if (k === 'pedestrian') return 'pedestrian';
+  if (/^(footway|path|steps)$/.test(k)) return 'footway';
+  if (k === 'service' && !/^(driveway|parking_aisle|drive-through)$/.test(t.service || '')) return 'service';
   if (/^(rail|light_rail|tram|narrow_gauge)$/.test(k)) return 'rail';
   return null;
 }
@@ -162,7 +166,7 @@ function truthy(v) { return v === true || v === 1 || v === '1' || v === 'yes' ||
 
 /* Convierte un mosaico vectorial z14 en datos normalizados (coordenadas globales). */
 function extractTile(layers, tx, ty) {
-  var out = { roads: [], names: [], water: [], bld: [], nums: [], rect: [tx * EXT, ty * EXT, (tx + 1) * EXT, (ty + 1) * EXT] };
+  var out = { roads: [], minor: [], names: [], water: [], bld: [], nums: [], rect: [tx * EXT, ty * EXT, (tx + 1) * EXT, (ty + 1) * EXT] };
   var omt = !!(layers.transportation || layers.building || layers.water);
   function G(L) { var f = EXT / (L.extent || 4096), ox = tx * EXT, oy = ty * EXT; return function (pt) { return [ox + pt[0] * f, oy + pt[1] * f]; }; }
   var Lr = layers[omt ? 'transportation' : 'streets'];
@@ -170,7 +174,8 @@ function extractTile(layers, tx, ty) {
     if (ft.type !== 2) return;
     var t = ft.tags, kind = omt ? kindOMT(t) : kindSB(t); if (!kind) return;
     var hw = hwKind(kind, truthy(t.oneway), omt ? t.ramp === 1 : truthy(t.link));
-    ft.rings.forEach(function (r) { if (r.length > 1) out.roads.push({ p: r.map(g), hw: hw, major1: MAJOR_RE.test(kind) && truthy(t.oneway) }); });
+    var dest = (kind === 'footway' || kind === 'service') ? out.minor : out.roads;   // pasajes y vías de servicio: solo si dividen bien
+    ft.rings.forEach(function (r) { if (r.length > 1) dest.push({ p: r.map(g), hw: hw, major1: MAJOR_RE.test(kind) && truthy(t.oneway) }); });
   }); }
   var Ln = layers[omt ? 'transportation_name' : 'street_labels'];
   if (Ln) { var gn = G(Ln); Ln.features.forEach(function (ft) {
@@ -336,6 +341,50 @@ function buildBlocks(src, opt) {
     blocks.push({ ring: ring, holes: holes.map(function (h) { return h.map(toLL); }), area: A, perimeter: Pm, streets: st, label: toLL(labelPoint(P)), bb: bb });
   });
   return blocks;
+}
+
+
+/* Divide una manzana con pasajes o vías de servicio SOLO si todos los pedazos parecen manzanas de verdad
+   (evita pedacitos falsos por estacionamientos o caminos de parques). */
+function refineBlocks(main, all, opt) {
+  opt = opt || {};
+  var minA = opt.minArea || 500, minT = opt.minThick || 9, cell = 0.002, grid = new Map(), subs = main.map(function () { return []; });
+  main.forEach(function (b, i) {
+    for (var a = Math.floor(b.bb[0] / cell); a <= Math.floor(b.bb[2] / cell); a++) for (var o = Math.floor(b.bb[1] / cell); o <= Math.floor(b.bb[3] / cell); o++) {
+      var k = a + ',' + o, l = grid.get(k); if (!l) grid.set(k, l = []); l.push(i);
+    }
+  });
+  all.forEach(function (s) {
+    var c = s.label, cand = grid.get(Math.floor(c[0] / cell) + ',' + Math.floor(c[1] / cell)) || [];
+    for (var j = 0; j < cand.length; j++) {
+      var b = main[cand[j]];
+      if (c[0] < b.bb[0] || c[0] > b.bb[2] || c[1] < b.bb[1] || c[1] > b.bb[3] || !pointInRingLL(c[0], c[1], b.ring)) continue;
+      subs[cand[j]].push(s); break;
+    }
+  });
+  var out = [];
+  main.forEach(function (b, i) {
+    var ss = subs[i], sum = 0;
+    ss.forEach(function (s) { sum += s.area; });
+    var ok = ss.length >= 2 && sum >= 0.6 * b.area && ss.every(function (s) { return s.area >= minA && 2 * s.area / s.perimeter >= minT; });
+    if (ok) out.push.apply(out, ss); else out.push(b);
+  });
+  return out;
+}
+
+
+/* Trabajo de una zona (mosaico z14): manzanas con margen hacia las vecinas, refinadas con pasajes, y sus lotes estimados.
+   Se usa desde el "worker" (segundo plano) o, si no hay worker, directamente. */
+function computeTileJob(m) {
+  var keep = m.keep;
+  var inKeep = function (b) { var g = llToG(b.label[0], b.label[1]); return g[0] >= keep[0] && g[0] < keep[2] && g[1] >= keep[1] && g[1] < keep[3]; };
+  var main = buildBlocks(m.src).filter(inKeep);
+  if (m.minor && m.minor.length && main.length)
+    main = refineBlocks(main, buildBlocks({ rects: m.src.rects, roads: m.src.roads.concat(m.minor), names: m.src.names, water: m.src.water }));
+  var parcels = m.lots ? subdivideBlocks(main, m.bld || []) : [];
+  main.forEach(function (b) { delete b.parcels; });          // evita referencias circulares al enviarlo
+  parcels.forEach(function (p) { p.blkIdx = main.indexOf(p.blk); delete p.blk; });
+  return { blocks: main, parcels: parcels };
 }
 
 /* ---------- LOTES desde mosaicos vectoriales ---------- */
@@ -553,7 +602,7 @@ function parseCoords(s) {
 root.MZCore = {
   EXT: EXT, TZ: TZ, llToG: llToG, gToLL: gToLL, mpuAt: mpuAt, tileOf: tileOf,
   decodeMVT: decodeMVT, extractTile: extractTile, extractOverpass: extractOverpass, VT_LAYERS: VT_LAYERS,
-  buildBlocks: buildBlocks, lotsFromTiles: lotsFromTiles, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
+  buildBlocks: buildBlocks, refineBlocks: refineBlocks, computeTileJob: computeTileJob, lotsFromTiles: lotsFromTiles, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
   pointInRingLL: pointInRingLL, labelPointLL: labelPointLL, subdivideBlocks: subdivideBlocks, _minRect: minRect, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords
 };
 })(typeof window !== 'undefined' ? window : globalThis);
