@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -29,7 +29,7 @@ jobs:
 
       - name: Compilar APK
         working-directory: android
-        run: gradle --no-daemon --stacktrace assembleRelease
+        run: gradle --no-daemon --stacktrace assembleRelease -PversionCode=${{ github.run_number }}
 
       - name: Preparar archivo
         run: cp android/app/build/outputs/apk/release/app-release.apk ManzanasLotes.apk && ls -la ManzanasLotes.apk
@@ -39,3 +39,14 @@ jobs:
           name: ManzanasLotes-apk
           path: ManzanasLotes.apk
           if-no-files-found: error
+
+      # Deja el APK en la misma rama (apk/ManzanasLotes.apk) para descargarlo con un enlace directo.
+      - name: Guardar APK en la rama
+        if: github.ref_type == 'branch'
+        run: |
+          mkdir -p apk && cp ManzanasLotes.apk apk/ManzanasLotes.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk/ManzanasLotes.apk
+          git commit -m "APK compilado (versión ${{ github.run_number }}) [skip ci]" || exit 0
+          for i in 1 2 3; do git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break; sleep 5; done

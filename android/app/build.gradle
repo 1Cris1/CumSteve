@@ -10,8 +10,8 @@ android {
         applicationId 'pe.mapa.manzanas'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode((project.findProperty('versionCode') ?: '1') as Integer)
+        versionName "1.${project.findProperty('versionCode') ?: '0'}"
     }
 
     // Firma de depuración del proyecto (contraseña pública "android"), para que las

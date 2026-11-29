@@ -186,7 +186,7 @@ body.measuring .fabs{bottom:calc(140px + var(--sb))}
   <div class="acts"><button class="btn" id="reloadBtn">Recargar datos de esta zona</button></div>
   <p class="note" id="osmDiag"></p>
   <p class="note">Todo es gratis y sin cuenta. Las manzanas se calculan restando las calles de OpenStreetMap al terreno, y los lotes son las construcciones mapeadas allí (precisión ≈ 0,6 m). La letra de manzana y el número de lote <b>oficiales</b> solo aparecen donde COFOPRI publica su catastro.</p>
-  <p class="note">Datos: © colaboradores de OpenStreetMap (ODbL) · mosaicos OpenFreeMap / VersaTiles · COFOPRI · Esri · CARTO · búsqueda Nominatim.</p>
+  <p class="note">Datos: © colaboradores de OpenStreetMap (ODbL) · mosaicos OpenFreeMap (© OpenMapTiles), OpenStreetMap y VersaTiles · COFOPRI · Esri · CARTO · búsqueda Nominatim.</p>
 </div>
 
 <div class="toast" id="toast" hidden></div>
@@ -345,15 +345,24 @@ function gunzipIfNeeded(u8) {
     return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer().then(function (b) { return new Uint8Array(b); });
   return Promise.resolve(u8);
 }
+/* Fuentes de mosaicos vectoriales z14. La dirección real de los mosaicos se lee de su TileJSON (se guarda 1 día). */
+function tjInit() {
+  var s = this, c = store.get('tj:' + s.id, null);
+  if (s.tpl) return Promise.resolve();
+  if (c && Date.now() - c.t < 864e5) { s.tpl = c.u; return Promise.resolve(); }
+  var i = 0;
+  function next() {
+    if (i >= s.tj.length) return Promise.reject(new Error('sin TileJSON'));
+    return fetchTO(s.tj[i++], 12000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { if (!j.tiles || !j.tiles[0]) throw new Error('TileJSON sin mosaicos'); s.tpl = j.tiles[0]; store.set('tj:' + s.id, { t: Date.now(), u: s.tpl }); })
+      .catch(function (e) { if (i < s.tj.length) return next(); if (c) { s.tpl = c.u; return; } if (s.fallback) { s.tpl = s.fallback; return; } throw e; });
+  }
+  return next();
+}
 var SOURCES = [
-  { id: 'ofm', label: 'OpenFreeMap', tpl: null, init: function () {
-      var s = this, c = store.get('ofmTpl', null);
-      if (s.tpl) return Promise.resolve();
-      if (c && Date.now() - c.t < 864e5) { s.tpl = c.u; return Promise.resolve(); }
-      return fetchTO('https://tiles.openfreemap.org/planet', 12000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(function (j) { if (!j.tiles || !j.tiles[0]) throw new Error('TileJSON sin mosaicos'); s.tpl = j.tiles[0]; store.set('ofmTpl', { t: Date.now(), u: s.tpl }); })
-        .catch(function (e) { if (c) { s.tpl = c.u; return; } throw e; });
-    } },
+  { id: 'ofm', label: 'OpenFreeMap', tj: ['https://tiles.openfreemap.org/planet', 'https://tiles.openfreemap.org/backup_planet'], init: tjInit },
+  { id: 'osm', label: 'OpenStreetMap', tj: ['https://vector.openstreetmap.org/shortbread_v1/tilejson.json'],
+    fallback: 'https://vector.openstreetmap.org/shortbread_v1/{z}/{x}/{y}.mvt', init: tjInit },
   { id: 'vts', label: 'VersaTiles', tpl: 'https://tiles.versatiles.org/tiles/osm/{z}/{x}/{y}', init: function () { return Promise.resolve(); } },
   { id: 'op', label: 'Overpass' }
 ];
@@ -934,7 +943,7 @@ map.on('moveend', function () {
   clearTimeout(mvT); mvT = setTimeout(refresh, 350);
 });
 map.on('zoomend', visibility);
-map.attributionControl.addAttribution('Manzanas y lotes: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · OpenFreeMap');
+map.attributionControl.addAttribution('Manzanas y lotes: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · OpenFreeMap / OpenMapTiles');
 window.__mzBack = function () {
   if (!$('#results').hidden) { hideResults(); return true; }
   if (!$('#panel').hidden) { closePanel(); return true; }
