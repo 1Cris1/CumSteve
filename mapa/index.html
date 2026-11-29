@@ -137,6 +137,8 @@ details summary{cursor:pointer;color:var(--acc2);font-size:13px;margin-top:6px}
 .mbar .acts{margin-top:0}
 body.measuring .bottombar{display:none}
 body.measuring .fabs{bottom:calc(140px + var(--sb))}
+.lnext{width:74px;background:var(--panel2);border:1px solid var(--acc2);border-radius:12px;color:var(--fg);font-size:18px;font-weight:700;text-align:center;text-transform:uppercase;padding:6px}
+body.lettering .bottombar,body.lettering .fabs{display:none}
 .mdot{width:0;height:0}
 .mdot i{position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid #e8590c}
 
@@ -182,6 +184,15 @@ body.measuring .fabs{bottom:calc(140px + var(--sb))}
   </div>
 </div>
 
+<div class="mbar" id="lbar" hidden>
+  <div class="mt"><b>Poner letras de manzana</b><span>Toca cada manzana: se le pone la letra de abajo y pasa a la siguiente.</span></div>
+  <div class="acts">
+    <input id="lNext" class="lnext" maxlength="5" value="A" aria-label="Letra siguiente">
+    <button class="btn" id="lUndo">Deshacer</button>
+    <button class="btn pri" id="lDone">Listo</button>
+  </div>
+</div>
+
 <div class="sheet" id="sheet" hidden role="dialog" aria-label="Información"></div>
 
 <div class="sheet" id="panel" hidden role="dialog" aria-label="Capas">
@@ -192,6 +203,9 @@ body.measuring .fabs{bottom:calc(140px + var(--sb))}
   <div class="bases" id="baseGrid">
     <button data-base="mapa">Mapa</button><button data-base="claro">Clásico</button><button data-base="sat">Satélite</button><button data-base="hib">Híbrido</button>
   </div>
+  <h3>Mis letras de manzana</h3>
+  <div class="acts" style="margin-top:0"><button class="btn pri" id="letBtn">Poner letras (modo rápido)</button><button class="btn" id="letShare">Compartir mis letras</button><button class="btn" id="letImport">Importar letras</button></div>
+  <p class="note" id="letCount"></p>
   <div class="acts"><button class="btn" id="reloadBtn">Recargar datos de esta zona</button></div>
   <p class="note" id="osmDiag"></p>
   <p class="note">Todo es gratis y sin cuenta. Las manzanas se calculan restando las calles de OpenStreetMap al terreno, y los lotes son las construcciones mapeadas allí (precisión ≈ 0,6 m). La letra de manzana y el número de lote <b>oficiales</b> solo aparecen donde COFOPRI publica su catastro.</p>
@@ -1224,6 +1238,7 @@ function renderPanel() {
       '<label class="sw"><input type="checkbox" data-set="' + r[0] + '"' + (settings[r[0]] ? ' checked' : '') + ' aria-label="' + esc(r[1]) + '"><i></i></label></div>';
   }).join('');
   $('#layerRows').innerHTML = h;
+  $('#letCount').textContent = myLetters.length ? 'Tienes ' + myLetters.length + ' letras puestas en este teléfono.' : 'Las letras que pongas se guardan en este teléfono.';
   var er = Object.keys(diag.errs).map(function (k) { return k + ': ' + diag.errs[k]; }).join(' · ');
   $('#osmDiag').textContent = (diag.src ? 'Datos de calles: ' + diag.src + ' · ' + diag.net + ' zonas descargadas' + (diag.net ? ' (última en ' + NF1.format(diag.ms / 1000) + ' s)' : '') + ', ' + diag.cached + ' desde la memoria del teléfono' + (diag.calc != null ? ' · cálculo ' + diag.calc + ' ms' : '') + (diag.ovt ? ' · lotes Overture ' + (OVT.rel || '') + ' en ' + diag.ovt + ' zonas' : '') + '.' : 'Datos de calles: aún sin descargar.') + (er ? ' Errores: ' + er : '');
   var cr = $('#catRetry'); if (cr) cr.onclick = function () { CAT_GROUPS.forEach(function (g) { if (g.state === 'fail') detectGroup(g); }); };
@@ -1324,10 +1339,47 @@ function measRender() {
   }
   $('#mText').innerHTML = t;
 }
+var lmode = { on: false, undo: [] };
+function nextLetter(t) {
+  t = String(t || '').toUpperCase();
+  var m = t.match(/^(.*?)(\d+)$/); if (m) return m[1] + (+m[2] + 1);          // C1 → C2
+  if (/^[A-Y]$/.test(t)) return String.fromCharCode(t.charCodeAt(0) + 1);       // A → B
+  if (t === 'Z') return 'A1';
+  return t;
+}
+function letSet(on) {
+  lmode.on = on; $('#lbar').hidden = !on; document.body.classList.toggle('lettering', on);
+  if (on) { measSet(false); closeSheet(); closePanel(); if (map.getZoom() < 17) map.setZoom(17); }
+}
+function letTap(ll) {
+  var b = hitBlock(ll);
+  if (!b) return toast('Toca dentro de una manzana');
+  var t = ($('#lNext').value || '').trim().toUpperCase().replace(/^MZ\.?\s*/, '');
+  if (!t) return toast('Escribe la letra abajo');
+  lmode.undo.push({ b: b, prev: letterOf(b) });
+  setLetter(b, t); drawLabels(); toast('Manzana ' + t);
+  $('#lNext').value = nextLetter(t);
+}
+$('#lUndo').onclick = function () { var u = lmode.undo.pop(); if (!u) return; setLetter(u.b, u.prev); drawLabels(); };
+$('#lDone').onclick = function () { letSet(false); };
+$('#letBtn').onclick = function () { letSet(true); };
+$('#letShare').onclick = function () {
+  var txt = 'LETRAS-MZ ' + JSON.stringify(myLetters.map(function (q) { return [+q.lat.toFixed(6), +q.lng.toFixed(6), q.t]; }));
+  if (!myLetters.length) return toast('Todavía no pusiste letras');
+  if (APP && APP.share) APP.share('Mis letras de manzana', txt); else if (navigator.share) navigator.share({ title: 'Mis letras de manzana', text: txt }).catch(function () { }); else copyText(txt);
+};
+$('#letImport').onclick = function () {
+  var raw = window.prompt('Pega aquí el texto de letras compartido (empieza con LETRAS-MZ):'); if (!raw) return;
+  try {
+    var arr = JSON.parse(raw.replace(/^\s*LETRAS-MZ\s*/, '')), n = 0;
+    arr.forEach(function (q) { if (q && q.length === 3 && isFinite(q[0]) && isFinite(q[1]) && q[2]) { myLetters = myLetters.filter(function (o) { return Math.abs(o.lat - q[0]) > 1e-6 || Math.abs(o.lng - q[1]) > 1e-6; }); myLetters.push({ lat: +q[0], lng: +q[1], t: String(q[2]).slice(0, 5).toUpperCase() }); n++; } });
+    store.set('letras', myLetters); drawLabels(); renderPanel(); toast(n + ' letras importadas');
+  } catch (e) { toast('El texto no es válido'); }
+};
 function measSet(on) {
   meas.on = on; $('#mbar').hidden = !on; $('#measureBtn').classList.toggle('on', on);
   document.body.classList.toggle('measuring', on);
-  if (on) { closeSheet(); closePanel(); map.doubleClickZoom.disable(); meas.g.addTo(map); measRender(); }
+  if (on) { if (lmode.on) letSet(false); closeSheet(); closePanel(); map.doubleClickZoom.disable(); meas.g.addTo(map); measRender(); }
   else { map.doubleClickZoom.enable(); meas.pts = []; meas.g.clearLayers(); map.removeLayer(meas.g); }
 }
 $('#measureBtn').onclick = function () { measSet(!meas.on); };
@@ -1337,6 +1389,7 @@ $('#mDone').onclick = function () { measSet(false); };
 
 /* ---------- eventos del mapa ---------- */
 map.on('click', function (e) {
+  if (lmode.on) { map.doubleClickZoom.disable(); return letTap(e.latlng); }
   if (meas.on) { meas.pts.push(e.latlng); measRender(); return; }
   if (!$('#results').hidden) return hideResults();
   if (!$('#panel').hidden) return closePanel();
@@ -1358,6 +1411,7 @@ window.__mzBack = function () {
   if (!$('#panel').hidden) { closePanel(); return true; }
   if (!$('#sheet').hidden) { closeSheet(); return true; }
   if (meas.on) { measSet(false); return true; }
+  if (lmode.on) { letSet(false); return true; }
   return false;
 };
 document.addEventListener('click', function (e) { var a = e.target.closest('a[href^="http"]'); if (a && APP) { e.preventDefault(); openExt(a.href); } });
