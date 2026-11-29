@@ -575,8 +575,9 @@ function makeJob(k) {
     d.water.forEach(function (r) { if (hit(r)) src.water.push(r); });
   });
   var nw = C.gToLL(reg[0], reg[1]), se = C.gToLL(reg[2], reg[3]), bld = [];
-  osm.lots.forEach(function (l) { var c = l.center; if (c[0] <= nw[0] && c[0] >= se[0] && c[1] >= nw[1] && c[1] <= se[1]) bld.push({ center: c, area: l.area }); });
-  return { src: src, minor: minor, keep: keep, bld: bld, lots: settings.lots };
+  var bldRings = [];
+  osm.lots.forEach(function (l) { var c = l.center; if (c[0] <= nw[0] && c[0] >= se[0] && c[1] >= nw[1] && c[1] <= se[1]) { bld.push({ center: c, area: l.area }); if (l.area >= 12) bldRings.push(l.ring); } });
+  return { src: src, minor: minor, keep: keep, bld: bld, bldRings: settings.blocks ? bldRings : [], lots: settings.lots };
 }
 function queueTiles(keys) { keys.forEach(function (k) { if (tiles.data.has(k)) jobQ.add(k); }); pumpJobs(); }
 function pumpJobs() {

@@ -373,6 +373,78 @@ function refineBlocks(main, all, opt) {
 }
 
 
+
+/* ---------- MANZANAS DESDE LAS CASAS (donde las calles no están dibujadas) ----------
+   Se juntan las construcciones que están a menos de 2·R metros (cierre morfológico: crecer R y encoger R);
+   los espacios más anchos (calles y trochas sin dibujar) quedan como separación. Se respetan las calles dibujadas. */
+function clusterBlocks(rings, src, opt) {
+  opt = opt || {};
+  var CL = root.ClipperLib; if (!CL || !rings || !rings.length) return [];
+  var rects = src.rects || []; if (!rects.length) return [];
+  var R = opt.radius || 3, ox = Infinity, oy = Infinity, mxy = -Infinity;
+  rects.forEach(function (r) { ox = Math.min(ox, r[0]); oy = Math.min(oy, r[1]); mxy = Math.max(mxy, r[3]); });
+  var mpu = mpuAt((oy + mxy) / 2), upm = SCALE / mpu;
+  function S(pt) { return { X: Math.round((pt[0] - ox) * SCALE), Y: Math.round((pt[1] - oy) * SCALE) }; }
+  var PT = CL.PolyType, FT = CL.PolyFillType.pftNonZero;
+  var bp = rings.map(function (r) { return r.map(function (c) { return S(llToG(c[0], c[1])); }); }).filter(function (r) { return r.length >= 3; });
+  var grown = new CL.Paths(), closed = new CL.Paths();
+  var co = new CL.ClipperOffset(2, 0.25 * upm); co.AddPaths(bp, CL.JoinType.jtMiter, CL.EndType.etClosedPolygon); co.Execute(grown, R * upm);
+  var co2 = new CL.ClipperOffset(2, 0.25 * upm); co2.AddPaths(grown, CL.JoinType.jtMiter, CL.EndType.etClosedPolygon); co2.Execute(closed, -R * upm);
+  // región menos calles dibujadas (con su ancho) y agua
+  var cu = new CL.Clipper(), region = new CL.Paths();
+  cu.AddPaths(rects.map(function (r) { return [S([r[0], r[1]]), S([r[2], r[1]]), S([r[2], r[3]]), S([r[0], r[3]])]; }), PT.ptSubject, true);
+  cu.Execute(CL.ClipType.ctUnion, region, FT, FT);
+  var c = new CL.Clipper(); c.AddPaths(closed, PT.ptSubject, true);
+  var groups = {};
+  (src.roads || []).concat(src.minorRoads || []).forEach(function (r) { if (r.hw > 0 && r.p.length > 1) (groups[r.hw] = groups[r.hw] || []).push(r.p.map(S)); });
+  Object.keys(groups).forEach(function (hw) {
+    var o = new CL.ClipperOffset(2, 0.25 * upm), sol = new CL.Paths();
+    o.AddPaths(groups[hw], CL.JoinType.jtRound, CL.EndType.etOpenRound); o.Execute(sol, +hw * upm); c.AddPaths(sol, PT.ptClip, true);
+  });
+  if (src.water && src.water.length) c.AddPaths(src.water.map(function (r) { return r.map(S); }), PT.ptClip, true);
+  var land = new CL.Paths(); c.Execute(CL.ClipType.ctDifference, land, FT, FT);
+  var c2 = new CL.Clipper(), tree = new CL.PolyTree();
+  c2.AddPaths(land, PT.ptSubject, true); c2.AddPaths(region, PT.ptClip, true);
+  c2.Execute(CL.ClipType.ctIntersection, tree, FT, FT);
+  var ex = CL.JS.PolyTreeToExPolygons(tree), edge = [];
+  region.forEach(function (r) { for (var i = 0; i < r.length; i++) { var a = r[i], b = r[(i + 1) % r.length]; edge.push([a.X, a.Y, b.X, b.Y]); } });
+  var toLL = function (q) { return gToLL(q[0] / SCALE + ox, q[1] / SCALE + oy); }, out = [];
+  // cuántas construcciones caen en cada grupo
+  var centers = bp.map(function (r) { var sx = 0, sy = 0; r.forEach(function (q) { sx += q.X; sy += q.Y; }); return [sx / r.length, sy / r.length]; });
+  ex.forEach(function (e) {
+    var o = CL.JS.Lighten(e.outer, 0.6 * upm); if (!o || o.length < 3) return;
+    for (var i = 0; i < o.length; i++) for (var j = 0; j < edge.length; j++) { var g = edge[j]; if (segDist(o[i].X, o[i].Y, g[0], g[1], g[2], g[3]) < 2) return; }
+    var P = o.map(function (q) { return [q.X, q.Y]; }), A = Math.abs(area(P)) / (upm * upm);
+    var n = 0; centers.forEach(function (q) { if (pip(q[0], q[1], P)) n++; });
+    if (A < (opt.minArea || 120) || (n < 2 && A < 300) || A > 300000) return;
+    var ring = P.map(toLL), bb = [90, 180, -90, -180];
+    ring.forEach(function (q) { if (q[0] < bb[0]) bb[0] = q[0]; if (q[1] < bb[1]) bb[1] = q[1]; if (q[0] > bb[2]) bb[2] = q[0]; if (q[1] > bb[3]) bb[3] = q[1]; });
+    out.push({ ring: ring, holes: [], area: A, perimeter: perim(P) / upm, streets: [], label: toLL(labelPoint(P)), bb: bb, fromBld: true, nb: n });
+  });
+  return out;
+}
+/* Suma las manzanas hechas con casas donde las calles no forman manzana; si una manzana de calles es muy grande
+   y contiene 3 o más grupos de casas, se reemplaza por esos grupos (calles sin dibujar). */
+function mergeClusterBlocks(main, clusters) {
+  var cell = 0.002, grid = new Map(), inside = main.map(function () { return []; }), extra = [];
+  main.forEach(function (b, i) {
+    for (var a = Math.floor(b.bb[0] / cell); a <= Math.floor(b.bb[2] / cell); a++) for (var o = Math.floor(b.bb[1] / cell); o <= Math.floor(b.bb[3] / cell); o++) {
+      var k = a + ',' + o, l = grid.get(k); if (!l) grid.set(k, l = []); l.push(i);
+    }
+  });
+  clusters.forEach(function (c) {
+    var p = c.label, cand = grid.get(Math.floor(p[0] / cell) + ',' + Math.floor(p[1] / cell)) || [], hit = -1;
+    for (var j = 0; j < cand.length; j++) { var b = main[cand[j]]; if (p[0] >= b.bb[0] && p[0] <= b.bb[2] && p[1] >= b.bb[1] && p[1] <= b.bb[3] && pointInRingLL(p[0], p[1], b.ring)) { hit = cand[j]; break; } }
+    if (hit < 0) extra.push(c); else inside[hit].push(c);
+  });
+  var out = [];
+  main.forEach(function (b, i) {
+    var cs = inside[i].filter(function (c) { return c.area >= 300; });
+    if (b.area > 12000 && cs.length >= 3) out.push.apply(out, cs); else out.push(b);
+  });
+  return out.concat(extra);
+}
+
 /* Trabajo de una zona (mosaico z14): manzanas con margen hacia las vecinas, refinadas con pasajes, y sus lotes estimados.
    Se usa desde el "worker" (segundo plano) o, si no hay worker, directamente. */
 function computeTileJob(m) {
@@ -381,6 +453,10 @@ function computeTileJob(m) {
   var main = buildBlocks(m.src).filter(inKeep);
   if (m.minor && m.minor.length && main.length)
     main = refineBlocks(main, buildBlocks({ rects: m.src.rects, roads: m.src.roads.concat(m.minor), names: m.src.names, water: m.src.water }));
+  if (m.bldRings && m.bldRings.length) {
+    var cl = clusterBlocks(m.bldRings, { rects: m.src.rects, roads: m.src.roads, minorRoads: m.minor, water: m.src.water }).filter(inKeep);
+    main = mergeClusterBlocks(main, cl);
+  }
   var parcels = m.lots ? subdivideBlocks(main, m.bld || []) : [];
   main.forEach(function (b) { delete b.parcels; });          // evita referencias circulares al enviarlo
   parcels.forEach(function (p) { p.blkIdx = main.indexOf(p.blk); delete p.blk; });
@@ -602,7 +678,7 @@ function parseCoords(s) {
 root.MZCore = {
   EXT: EXT, TZ: TZ, llToG: llToG, gToLL: gToLL, mpuAt: mpuAt, tileOf: tileOf,
   decodeMVT: decodeMVT, extractTile: extractTile, extractOverpass: extractOverpass, VT_LAYERS: VT_LAYERS,
-  buildBlocks: buildBlocks, refineBlocks: refineBlocks, computeTileJob: computeTileJob, lotsFromTiles: lotsFromTiles, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
+  buildBlocks: buildBlocks, refineBlocks: refineBlocks, computeTileJob: computeTileJob, clusterBlocks: clusterBlocks, lotsFromTiles: lotsFromTiles, buildLots: buildLots, acceptWay: acceptWay, halfWidth: halfWidth,
   pointInRingLL: pointInRingLL, labelPointLL: labelPointLL, subdivideBlocks: subdivideBlocks, _minRect: minRect, areaLL: areaLL, toUTM: toUTM, fromUTM: fromUTM, parseCoords: parseCoords
 };
 })(typeof window !== 'undefined' ? window : globalThis);
