@@ -150,7 +150,7 @@ body.measuring .fabs{bottom:calc(140px + var(--sb))}
     <button type="button" class="ibtn" id="menuBtn" aria-label="Menú">
       <svg viewBox="0 0 24 24" fill="none" stroke="#e8eaed" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
     </button>
-    <input id="q" type="search" placeholder="Buscar dirección, distrito o lugar" enterkeyhint="search" aria-label="Buscar">
+    <input id="q" type="search" placeholder="Buscar dirección, lugar o Mz y Lt" enterkeyhint="search" aria-label="Buscar">
     <button type="submit" class="ibtn go" aria-label="Buscar">
       <svg viewBox="0 0 24 24" fill="none" stroke="#1d2a0e" stroke-width="2.4"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></svg>
     </button>
@@ -683,10 +683,12 @@ function status(done) {
 
 /* ---------- CATASTRO OFICIAL COFOPRI (ArcGIS REST, gratis y público) ---------- */
 var CAT_GROUPS = [
-  { key: 'urb', label: 'Catastro urbano', urls: ['https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/CATASTRO_URBANO/MapServer'] },
-  { key: 'for', label: 'Formalización (AA.HH., pueblos)', urls: [
-    'https://geo.serfor.gob.pe/geoservicios/rest/services/Integracion/Int_IDE_COFOPRI/MapServer',
+  { key: 'urb', label: 'Catastro urbano', urls: [
+    'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/Catastro_PCDPI/MapServer',
+    'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/CATASTRO_URBANO/MapServer'] },
+  { key: 'for', label: 'Formalización (AA.HH., pueblos)', urls: [          // en orden de preferencia (el primero es el más completo)
     'https://geoportal.cofopri.gob.pe/cofopri/rest/services/Cofopri/FORMALIZACION_WGS84/MapServer',
+    'https://geo.serfor.gob.pe/geoservicios/rest/services/Integracion/Int_IDE_COFOPRI/MapServer',
     'https://dportalgis.vivienda.gob.pe/dfdserver/rest/services/DGPPVU/COFOPRI/MapServer'] }
 ];
 CAT_GROUPS.forEach(function (g) { g.state = 'idle'; g.msg = ''; });
@@ -732,24 +734,35 @@ function findCatLayers(meta) {
   var pb = leaf.filter(function (l) { return /pueblo/i.test(l.name); })[0];
   return { lot: lot.map(function (l) { return l.id; }), mz: mz.map(function (l) { return l.id; }), pueblo: pb ? pb.id : null };
 }
-function detectGroup(g, from) {
-  g.state = 'detecting'; g.msg = 'Buscando servidor…'; renderPanel();
-  var i = from || 0;
-  function next() {
-    if (i >= g.urls.length) { g.state = 'fail'; g.msg = 'Servidor no disponible ahora. Prueba más tarde.'; renderPanel(); return; }
-    var url = g.urls[i++];
+/* Pregunta a todos los servidores del grupo a la vez; usa el primero que responda y, si después responde uno
+   preferido (más completo), cambia a ese. */
+function detectGroup(g) {
+  g.state = 'detecting'; g.msg = 'Buscando servidor…'; g.prio = Infinity; renderPanel();
+  var left = g.urls.length;
+  g.urls.forEach(function (url, pr) {
     arcJSON(url + '?f=json', 12000).then(function (meta) {
       var ids = findCatLayers(meta);
-      if (!ids.lot.length && !ids.mz.length) return next();
-      g.url = url; g.lotIds = ids.lot; g.mzIds = ids.mz; g.puebloId = ids.pueblo; g.state = 'ok';
-      g.msg = 'Activo · ' + url.replace(/^https?:\/\/([^/]+).*\/([^/]+)\/MapServer$/, '$1 · $2');
-      g.layer = new ArcDyn(url, ids.lot.concat(ids.mz));
-      g.layer.on('fail', function () { if (g.state === 'ok') { g.msg = 'El servidor no devolvió la imagen (puede estar lento).'; renderPanel(); } });
-      g.layer.on('ok', function () { if (g.state === 'ok') { g.msg = 'Activo · ' + url.replace(/^https?:\/\/([^/]+).*\/([^/]+)\/MapServer$/, '$1 · $2'); renderPanel(); } });
-      catLayersVisibility(); renderPanel(); catUpdate();
-    }).catch(function () { next(); });
+      if (!ids.lot.length && !ids.mz.length) throw new Error('sin capas de lotes');
+      if (pr < g.prio) activateGroup(g, url, ids, pr);
+    }).catch(function () { }).then(function () {
+      if (--left === 0 && g.state !== 'ok') { g.state = 'fail'; g.msg = 'Servidor no disponible ahora. Prueba más tarde.'; renderPanel(); }
+    });
+  });
+}
+function activateGroup(g, url, ids, pr) {
+  var switching = g.state === 'ok';
+  g.prio = pr; g.url = url; g.lotIds = ids.lot; g.mzIds = ids.mz; g.puebloId = ids.pueblo; g.state = 'ok'; g.fields = null;
+  var name = url.replace(/^https?:\/\/([^/]+).*\/([^/]+)\/MapServer$/, '$1 · $2');
+  g.msg = 'Activo · ' + name;
+  if (g.layer && map.hasLayer(g.layer)) map.removeLayer(g.layer);
+  g.layer = new ArcDyn(url, ids.lot.concat(ids.mz));
+  g.layer.on('fail', function () { if (g.state === 'ok') { g.msg = 'El servidor no devolvió la imagen (puede estar lento).'; renderPanel(); } });
+  g.layer.on('ok', function () { if (g.state === 'ok') { g.msg = 'Activo · ' + name; renderPanel(); } });
+  if (switching) {                       // llegó un servidor mejor: rehacer el catastro de este grupo
+    cat.feats.forEach(function (r, k) { if (r._group === g) cat.feats.delete(k); });
+    cat.done.clear(); delete cat.vecOk[g.key]; delete cat.vecFail[g.key]; drawCat();
   }
-  next();
+  catLayersVisibility(); renderPanel(); catUpdate();
 }
 var ArcDyn = L.Layer.extend({
   initialize: function (url, ids) { this._url = url; this._ids = ids; this._seq = 0; },
@@ -785,6 +798,48 @@ function catLayersVisibility() {
   if (settings.catastro && z >= Z_CAT - 0.5) gCat.addTo(map); else map.removeLayer(gCat);
 }
 function startCatastro() { CAT_GROUPS.forEach(function (g) { if (g.state === 'idle' || g.state === 'fail') detectGroup(g); }); }
+/* Búsqueda por manzana y lote en el catastro oficial cercano: "Mz B Lt 13", "manzana B lote 13", "Mz. B" */
+function lotFields(g) {
+  if (g.fields) return Promise.resolve(g.fields);
+  var id = g.lotIds[0] != null ? g.lotIds[0] : g.mzIds[0];
+  return arcJSON(g.url + '/' + id + '?f=json', 12000).then(function (j) {
+    var names = (j.fields || []).map(function (f) { return f.name; });
+    var mz = names.filter(function (n) { return /^(nro_?mzna|mzna|mz|manzana|num_?mz)$/i.test(n); })[0] || names.filter(function (n) { return /mz|manz/i.test(n) && !/^id|cod/i.test(n); })[0];
+    var lt = names.filter(function (n) { return /^(nro_?lote|lote|lt|num_?lote)$/i.test(n); })[0] || names.filter(function (n) { return /lote/i.test(n) && !/^id|cod/i.test(n); })[0];
+    g.fields = { mz: mz, lt: lt }; return g.fields;
+  });
+}
+function searchMzLt(mz, lt) {
+  showResults('<div class="res-msg"><span class="spin" style="display:inline-block;vertical-align:-2px"></span> Buscando Mz. ' + esc(mz) + (lt ? ' Lt. ' + esc(lt) : '') + ' en el catastro oficial cercano…</div>');
+  var b = map.getBounds().pad(2), box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(function (v) { return v.toFixed(6); }).join(',');
+  var jobs = CAT_GROUPS.filter(function (g) { return g.state === 'ok'; }).map(function (g) {
+    return lotFields(g).then(function (f) {
+      if (!f.mz || (lt && !f.lt)) return [];
+      var q = function (v) { return "'" + String(v).replace(/'/g, '') + "'"; };
+      var where = 'UPPER(' + f.mz + ')=' + q(mz) + (lt ? ' AND UPPER(' + f.lt + ')=' + q(lt) : '');
+      var id = lt || !g.mzIds.length ? g.lotIds[0] : g.mzIds[0];
+      return arcJSON(g.url + '/' + id + '/query?f=json&where=' + encodeURIComponent(where) + '&geometry=' + box + '&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=true&geometryPrecision=6&resultRecordCount=20', 20000)
+        .then(function (j) { return (j.features || []).map(function (ft) { ft._group = g; return ft; }); });
+    }).catch(function () { return []; });
+  });
+  Promise.all(jobs).then(function (a) {
+    var res = [].concat.apply([], a);
+    if (!res.length) return showResults('<div class="res-msg">No encontré Mz. ' + esc(mz) + (lt ? ' Lt. ' + esc(lt) : '') + ' en el catastro oficial de esta zona. Acerca el mapa al barrio y vuelve a buscar, o busca por calle.</div>');
+    Promise.all(res.map(function (ft) { var pid = ft.attributes && ft.attributes.ID_PUEBLO; return pid ? puebloName(ft._group, pid) : Promise.resolve(catPlace(ft.attributes || {})); })).then(function (names) {
+      showResults(res.map(function (ft, i) {
+        var t = catTitle({ attributes: ft.attributes, _kind: lt ? 'lot' : 'mz' });
+        return '<button class="res" data-i="' + i + '"><b>' + esc(t) + '</b><span>' + esc(names[i] || ft._group.label) + '</span></button>';
+      }).join(''));
+      $('#results').onclick = function (ev) {
+        var btn = ev.target.closest('.res'); if (!btn) return;
+        var ft = res[+btn.dataset.i], rg = ((ft.geometry && ft.geometry.rings) || [])[0]; if (!rg) return;
+        var c = C.labelPointLL(rg.map(function (q) { return [q[1], q[0]]; }));
+        hideResults(); map.setView(c, 19);
+        setTimeout(function () { onTap(L.latLng(c[0], c[1])); }, 900);
+      };
+    });
+  });
+}
 function catReady() { return settings.catastro && CAT_GROUPS.some(function (g) { return g.state === 'ok'; }); }
 function identifyCat(ll) {
   var b = map.getBounds(), s = map.getSize();
@@ -1175,6 +1230,8 @@ $('#searchForm').addEventListener('submit', function (e) {
   $('#q').blur();
   var c = C.parseCoords(q);
   if (c) return goTo(c.lat, c.lng, 19, fmtLL(L.latLng(c.lat, c.lng)));
+  var mzq = q.match(/\bm(?:z|zn|zna|anzana)\.?\s*([a-z0-9]{1,4})\b(?:[\s,.-]*(?:lt|lote)\.?\s*([0-9]{1,4}[a-z]?))?/i);
+  if (mzq && catReady()) return searchMzLt(mzq[1].toUpperCase(), mzq[2] ? mzq[2].toUpperCase() : null);
   showResults('<div class="res-msg"><span class="spin" style="display:inline-block;vertical-align:-2px"></span> Buscando…</div>');
   var b = map.getBounds();
   fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=pe&accept-language=es&q=' + encodeURIComponent(q) +
